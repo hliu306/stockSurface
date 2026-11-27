@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>杠杆温度计 · 融资余额分位 × 真实杠杆率</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--fg:#e6edf3;--dim:#8b949e;
+--red:#ff7b93;--cyan:#58d5f0;--amber:#ffa657;--green:#7ee787;--purple:#a371f7;--yellow:#f9c}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 "Microsoft YaHei",system-ui,sans-serif;padding:14px}
+h1{font-size:19px;margin-bottom:2px}
+.sub{color:var(--dim);font-size:12px;margin-bottom:10px}
+.sub b{color:var(--cyan)}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--panel);
+border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px}
+.controls label{font-size:12px;color:var(--dim)}
+select,input[type=text]{background:#0b0f14;color:var(--fg);border:1px solid var(--border);
+border-radius:6px;padding:4px 8px;font-size:13px}
+select:focus,input:focus{outline:1px solid var(--cyan)}
+input[type=range]{width:260px;accent-color:var(--cyan)}
+#dateLabel{font-size:13px;color:var(--yellow);min-width:150px;font-weight:600}
+.btn{background:#21262d;border:1px solid var(--border);color:var(--fg);border-radius:6px;
+padding:4px 12px;font-size:12px;cursor:pointer}
+.btn:hover{border-color:var(--cyan);color:var(--cyan)}
+.btn.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
+#wrap{display:flex;gap:10px;align-items:flex-start}
+#left{flex:0 0 auto}
+#right{flex:1 1 auto;min-width:520px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:8px}
+.panel-title{font-size:14px;font-weight:700;margin:2px 0 6px}
+.hint{font-size:11px;color:var(--dim);font-weight:400}
+#scatBox{position:relative}
+#scat{cursor:crosshair;display:block}
+#tl{display:block;cursor:ew-resize;margin-top:6px;border:1px solid #21262d;border-radius:6px}
+#playBtn{background:#1f6feb;border:1px solid #1f6feb;color:#fff;border-radius:6px;
+padding:4px 14px;font-size:13px;cursor:pointer;font-weight:700}
+#playBtn:hover{background:#388bfd}
+#tip{position:fixed;pointer-events:none;background:#010409f0;border:1px solid var(--cyan);
+border-radius:6px;padding:8px 10px;font-size:12px;display:none;z-index:50;max-width:320px}
+.legend{font-size:11px;color:var(--dim);margin-top:6px;line-height:1.7}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 4px 0 10px}
+.tableWrap{max-height:calc(100vh - 210px);overflow:auto;border:1px solid var(--border);border-radius:6px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{position:sticky;top:0;background:#1c2129;color:var(--cyan);padding:7px 8px;text-align:right;
+cursor:pointer;white-space:nowrap;border-bottom:2px solid var(--border);z-index:5}
+th:nth-child(1),th:nth-child(2){text-align:left}
+td{padding:5px 8px;text-align:right;border-bottom:1px solid #21262d;white-space:nowrap}
+td:nth-child(1),td:nth-child(2){text-align:left}
+tr:hover td{background:#1c2129}
+tr.sel td{background:#233040;color:#fff;font-weight:600}
+td.up{color:var(--red)}td.dn{color:var(--green)}
+#modal{position:fixed;inset:0;background:#000c;display:none;z-index:100;align-items:center;justify-content:center}
+#modalBox{background:var(--panel);border:1px solid var(--cyan);border-radius:10px;padding:14px;max-width:92vw}
+#mgmTitle{font-size:16px;font-weight:700}
+#mgmSub{color:var(--dim);font-size:12px;margin:2px 0 8px}
+#hist{display:block;border:1px solid var(--border);border-radius:6px}
+#stat{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.card{background:#0b0f14;border:1px solid var(--border);border-radius:8px;padding:8px 14px;min-width:130px}
+.card .k{font-size:11px;color:var(--dim)}
+.card .v{font-size:17px;font-weight:700;color:var(--yellow)}
+.qTag{font-size:11px;font-weight:600}
+</style>
+</head>
+<body>
+<h1>杠杆温度计 <span style="font-size:13px;color:var(--dim)">融资余额分位 × 真实杠杆率(融资/流通市值)</span></h1>
+<div class="sub">数据源: 两融明细(2015起) × 流通市值(close×vol/turnover推导, 对拍官方误差0.17%) · <b id="meta"></b> ·
+杠杆率=行业融资余额÷行业流通市值 · 分位=当前值在所选窗口内的历史百分位</div>
+
+<div class="controls">
+  <label>分位窗口</label>
+  <select id="win">
+    <option value="250">1年(250日)</option>
+    <option value="500">2年(500日)</option>
+    <option value="750" selected>3年(750日)</option>
+    <option value="99999">全史(2015起)</option>
+  </select>
+  <label>回放</label>
+  <input type="range" id="slider" min="0" max="0" value="0">
+  <span id="dateLabel"></span>
+  <button class="btn" id="btnLatest">跳最新</button>
+  <button id="playBtn">▶ 播放</button>
+  <label>速度</label>
+  <select id="speed">
+    <option value="200">慢(0.2s/日)</option>
+    <option value="80" selected>中(0.08s/日)</option>
+    <option value="30">快(0.03s/日)</option>
+  </select>
+  <label>轨迹</label>
+  <select id="trail">
+    <option value="0" selected>关</option>
+    <option value="20">20日</option>
+    <option value="60">60日</option>
+    <option value="120">120日(约半年)</option>
+  </select>
+  <label>排序</label>
+  <select id="sort">
+    <option value="lev">杠杆率↓</option>
+    <option value="pctBal">余额分位↓</option>
+    <option value="levR" selected>杠杆率×余额分位↓</option>
+    <option value="rzye">融资余额↓</option>
+    <option value="d5">融资5日Δ↓</option>
+  </select>
+  <input type="text" id="q" placeholder="搜行业名/代码" style="width:110px">
+  <label>布局</label>
+  <select id="layout">
+    <option value="h" selected>图左表右</option>
+    <option value="v">上下</option>
+    <option value="t">仅表格</option>
+  </select>
+</div>
+
+<div id="wrap">
+  <div id="left" class="panel">
+    <div class="panel-title">行业分布 <span class="hint">点=行业 · 大小∝融资余额 · 点选高亮 · 双击看历史 · ESC取消</span></div>
+    <div id="scatBox"><canvas id="scat"></canvas></div>
+    <canvas id="tl" title="全市场时序 · 点击/拖动跳转日期"></canvas>
+    <div class="legend">
+      <span style="color:var(--red)">红=全市场融资余额(亿·左轴)</span> ·
+      <span style="color:var(--cyan)">青=全市场杠杆率%(右轴)</span> · 白线=当前回放日 · 拖动跳转 |
+      轨迹模式下点尾=近N日路径,亮端=现在<br>
+      <span class="qTag" style="color:var(--red)">■ 右上=杠杆拥挤</span>(余额分位高×杠杆高)
+      <i style="background:var(--amber)"></i>左上=被动抬升(市值缩水)
+      <i style="background:var(--cyan)"></i>右下=温和(盘子大)
+      <i style="background:var(--green)"></i>左下=出清(双低)
+      <br>虚线=余额分位50% · 杠杆率截面中位数 · 悬停读值
+    </div>
+  </div>
+  <div id="right" class="panel">
+    <div class="panel-title">行业明细 <span class="hint">点列头排序 · 点行联动高亮 · 双击行看历史</span></div>
+    <div class="tableWrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+  </div>
+</div>
+
+<div id="modal"><div id="modalBox">
+  <div id="mgmTitle"></div><div id="mgmSub"></div>
+  <div id="stat"></div>
+  <canvas id="hist"></canvas>
+  <div class="legend" style="margin-top:6px">滚轮缩放(×0.72/×1.42) · 拖拽平移 · 双击复位 · ESC关闭 |
+    <span style="color:var(--red)">红=融资余额(亿·上左轴)</span> ·
+    <span style="color:var(--yellow)">黄=余额分位%(上右轴)</span> ·
+    <span style="color:var(--cyan)">青=杠杆率%(下轴)</span> · 灰柱=融资5日Δ</div>
+</div></div>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let DATA=null, COLS=null, ROWS=[], sel=null, hover=null;
+let VL={x0:0,x1:0};                       // 历史图视窗(日期下标)
+const DPR=window.devicePixelRatio||1;
+
+// ── 指标计算 ──
+function pctAt(a,i,W){ const lo=Math.max(0,i-W+1); let c=0;
+  for(let j=lo;j<=i;j++) if(a[j]<=a[i])c++; return c/(i-lo+1)*100; }
+function calc(i){
+  const W=+$('win').value, n=DATA.dates.length;
+  const lo=Math.max(0,i-W+1), N=i-lo+1;
+  const rows=[];
+  for(const tc in DATA.ind){
+    const r=DATA.ind[tc], rz=r.rzye_yi, lev=r.lev;
+    if(i>=rz.length) continue;
+    let cb=0,cl=0;
+    for(let j=lo;j<=i;j++){ if(rz[j]<=rz[i])cb++; if(lev[j]<=lev[i])cl++; }
+    const d5=i>=5?rz[i]/rz[i-5]-1:null, d20=i>=20?rz[i]/rz[i-20]-1:null;
+    rows.push({tc,name:r.name,rzye:rz[i],circ:r.circ_yi[i],lev:lev[i],
+      pctBal:cb/N*100,pctLev:cl/N*100,d5,d20});
+  }
+  return rows;
+}
+function qScore(r){ return r.lev*r.pctBal/100; }   // 综合=杠杆率×分位加权
+
+// ── 散点图 ──
+const SCAT={cv:$('scat'),w:0,h:0};
+function scatResize(){
+  const box=$('scatBox'), s=Math.min(box.clientWidth||920, Math.max(380, innerHeight-430), 940);
+  SCAT.w=Math.max(420,s); SCAT.h=SCAT.w;
+  SCAT.cv.width=SCAT.w*DPR; SCAT.cv.height=SCAT.h*DPR;
+  SCAT.cv.style.width=SCAT.w+'px'; SCAT.cv.style.height=SCAT.h+'px';
+  drawScat(); tlResize();
+}
+function drawScat(){
+  if(!ROWS.length) return;
+  const ctx=SCAT.cv.getContext('2d'); ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,SCAT.w,SCAT.h);
+  const L=64,R=18,T=16,Bm=44, PW=SCAT.w-L-R, PH=SCAT.h-T-Bm;
+  const levs=ROWS.map(r=>r.lev).filter(v=>isFinite(v)&&v>0).sort((a,b)=>a-b);
+  const yMax=Math.max(1, levs[Math.floor(levs.length*0.96)]*1.15), yMed=levs[Math.floor(levs.length/2)];
+  const X=v=>L+v/100*PW, Y=v=>T+PH-(v/yMax)*PH;
+  // 网格+轴
+  ctx.strokeStyle='#21262d'; ctx.fillStyle='#8b949e'; ctx.font='11px sans-serif'; ctx.lineWidth=1;
+  for(let p=0;p<=100;p+=25){ ctx.beginPath();ctx.moveTo(X(p),T);ctx.lineTo(X(p),T+PH);ctx.stroke();
+    ctx.textAlign='center'; ctx.fillText(p+'%',X(p),SCAT.h-Bm+16); }
+  for(let v=0;v<=yMax;v+=yMax/5){ ctx.beginPath();ctx.moveTo(L,Y(v));ctx.lineTo(L+PW,Y(v));ctx.stroke();
+    ctx.textAlign='right'; ctx.fillText(v.toFixed(1)+'%',L-6,Y(v)+4); }
+  // 象限分割线
+  ctx.strokeStyle='#58d5f0'; ctx.setLineDash([6,5]);
+  ctx.beginPath();ctx.moveTo(X(50),T);ctx.lineTo(X(50),T+PH);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(L,Y(yMed));ctx.lineTo(L+PW,Y(yMed));ctx.stroke(); ctx.setLineDash([]);
+  // 象限标签
+  ctx.font='bold 12px sans-serif'; ctx.textAlign='left';
+  ctx.fillStyle='#ff7b93'; ctx.fillText('杠杆拥挤',X(50)+8,T+18);
+  ctx.fillStyle='#ffa657'; ctx.textAlign='right'; ctx.fillText('被动抬升',X(50)-8,T+18);
+  ctx.fillStyle='#7ee787'; ctx.textAlign='left'; ctx.fillText('出清',X(50)+8,T+PH-8);
+  ctx.fillStyle='#58d5f0'; ctx.textAlign='right'; ctx.fillText('温和',X(50)-8,T+PH-8);
+  // 轴标题
+  ctx.fillStyle='#e6edf3'; ctx.textAlign='center'; ctx.font='bold 12px sans-serif';
+  ctx.fillText('融资余额分位 →',L+PW/2,SCAT.h-6);
+  ctx.save();ctx.translate(12,T+PH/2);ctx.rotate(-Math.PI/2);ctx.fillText('杠杆率 融资/流通市值 →',0,0);ctx.restore();
+  // 点
+  const rzMax=Math.max(...ROWS.map(r=>r.rzye));
+  const q=r=> r.pctBal>=50 ? (r.lev>=yMed?'#ff7b93':'#58d5f0') : (r.lev>=yMed?'#ffa657':'#7ee787');
+  const fTxt=($('q').value||'').trim();
+  // 时间轨迹(近N日路径, 尾淡头亮)
+  const TN=+$('trail').value;
+  if(TN>0){
+    const W=+$('win').value, idx=Math.min(+$('slider').value, DATA.dates.length-1);
+    const rowBy={}; ROWS.forEach(r=>rowBy[r.tc]=r);
+    ctx.lineWidth=1.4;
+    for(const r of ROWS){
+      const s=DATA.ind[r.tc], dim=(sel&&sel!==r.tc)||(fTxt&&!r.name.includes(fTxt)&&!r.tc.includes(fTxt));
+      const col=q(r), k0=Math.max(0,idx-TN+1);
+      let prev=null;
+      for(let j=k0;j<=idx;j++){
+        const px=X(pctAt(s.rzye_yi,j,W)), py=Y(s.lev[j]);
+        if(prev){
+          ctx.strokeStyle=col;
+          ctx.globalAlpha=(dim?0.05:0.08)+((j-k0)/TN)**2*(dim?0.06:0.55);
+          ctx.beginPath();ctx.moveTo(prev[0],prev[1]);ctx.lineTo(px,py);ctx.stroke();
+        }
+        prev=[px,py];
+      }
+    }
+    ctx.globalAlpha=1;
+  }
+  for(const r of ROWS){
+    const dim = (sel&&sel!==r.tc) || (fTxt&&!r.name.includes(fTxt)&&!r.tc.includes(fTxt));
+    const rr = 4+Math.sqrt(r.rzye/rzMax)*13;
+    ctx.globalAlpha = dim?0.13:1;
+    ctx.fillStyle=q(r);
+    ctx.beginPath();ctx.arc(X(r.pctBal),Y(r.lev),rr,0,7);ctx.fill();
+    if(r.tc===sel){ ctx.strokeStyle='#fff';ctx.lineWidth=2.5;ctx.stroke();
+      ctx.fillStyle='#fff';ctx.font='bold 12px sans-serif';ctx.textAlign='center';
+      ctx.fillText(r.name,X(r.pctBal),Y(r.lev)-rr-6); }
+  }
+  ctx.globalAlpha=1;
+  SCAT.geom={L,T,PW,PH,yMax,yMed,X,Y};
+}
+SCAT.cv.onmousemove=e=>{
+  if(!SCAT.geom||!ROWS.length) return;
+  const b=SCAT.cv.getBoundingClientRect(), x=e.clientX-b.left, y=e.clientY-b.top;
+  const {L,T,PW,PH,yMax}=SCAT.geom;
+  const px=(x-L)/PW*100, pv=(1-(y-T)/PH)*yMax;
+  let best=null,bd=1e9;
+  for(const r of ROWS){ const d=(r.pctBal-px)**2+((r.lev-pv)/yMax*100)**2; if(d<bd){bd=d;best=r;} }
+  hover=bd<80?best:null;
+  if(hover){ const r=hover,tip=$('tip');
+    tip.style.display='block'; tip.style.left=(e.clientX+16)+'px'; tip.style.top=(e.clientY+12)+'px';
+    tip.innerHTML=`<b style="color:var(--yellow)">${r.name}</b> <span style="color:#8b949e">${r.tc}</span><br>
+      融资余额 <b>${r.rzye.toFixed(1)}亿</b> · 余额分位 <b style="color:var(--red)">${r.pctBal.toFixed(0)}%</b><br>
+      杠杆率 <b style="color:var(--cyan)">${r.lev.toFixed(2)}%</b> · 杠杆分位 <b>${r.pctLev.toFixed(0)}%</b><br>
+      流通市值 ${r.circ.toFixed(0)}亿 · 融资5日 ${r.d5==null?'—':(r.d5*100).toFixed(2)+'%'} · 20日 ${r.d20==null?'—':(r.d20*100).toFixed(2)+'%'}<br>
+      <span style="color:#667">单击高亮 · 双击历史曲线</span>`;
+  } else $('tip').style.display='none';
+};
+SCAT.cv.onclick=()=>{ sel=(hover&&sel===hover.tc)?null:(hover?hover.tc:sel); drawScat(); renderTbl(); };
+SCAT.cv.ondblclick=()=>{ if(hover) openHist(hover.tc); };
+SCAT.cv.onmouseleave=()=>{ hover=null; $('tip').style.display='none'; };
+
+// ── 底部时序总览(全市场) ──
+const TL={cv:$('tl'),w:0,h:150};
+let MKT=null;
+function buildMkt(){
+  const n=DATA.dates.length, rz=new Array(n).fill(0), cv=new Array(n).fill(0);
+  for(const tc in DATA.ind){ const r=DATA.ind[tc];
+    for(let i=0;i<n;i++){ rz[i]+=r.rzye_yi[i]||0; cv[i]+=r.circ_yi[i]||0; } }
+  MKT={rz, lev:rz.map((v,i)=>cv[i]>0?v/cv[i]*100:0)};
+}
+function tlResize(){
+  TL.w=SCAT.w||860; TL.h=150;
+  TL.cv.width=TL.w*DPR; TL.cv.height=TL.h*DPR;
+  TL.cv.style.width=TL.w+'px'; TL.cv.style.height=TL.h+'px';
+  drawTL();
+}
+function drawTL(){
+  if(!MKT) return;
+  const ctx=TL.cv.getContext('2d'); ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,TL.w,TL.h);
+  const L=56,R=44,T=8,Bm=18, PW=TL.w-L-R, PH=TL.h-T-Bm, n=DATA.dates.length;
+  const xs=i=>L+i/(n-1)*PW;
+  const rMin=Math.min(...MKT.rz)*0.98, rMax=Math.max(...MKT.rz)*1.02;
+  const lMin=Math.min(...MKT.lev)*0.95, lMax=Math.max(...MKT.lev)*1.05;
+  const yR=v=>T+PH-(v-rMin)/(rMax-rMin)*PH, yL=v=>T+PH-(v-lMin)/(lMax-lMin)*PH;
+  ctx.strokeStyle='#21262d'; ctx.fillStyle='#8b949e'; ctx.font='10px sans-serif'; ctx.lineWidth=1;
+  for(let k=0;k<=3;k++){ const yy=T+PH*k/3;
+    ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(L+PW,yy);ctx.stroke();
+    ctx.textAlign='right'; ctx.fillText((rMax-(rMax-rMin)*k/3).toFixed(0),L-5,yy+3);
+    ctx.textAlign='left'; ctx.fillStyle='#58d5f0'; ctx.fillText((lMax-(lMax-lMin)*k/3).toFixed(1)+'%',L+PW+4,yy+3); ctx.fillStyle='#8b949e'; }
+  // 年份刻度
+  ctx.textAlign='center';
+  let lastY='';
+  for(let i=0;i<n;i+=20){ const y=DATA.dates[i].slice(0,4);
+    if(y!==lastY){ ctx.fillText(y,xs(i),TL.h-6); lastY=y; } }
+  // 轨迹窗阴影
+  const TN=+$('trail').value, idx=Math.min(+$('slider').value,n-1);
+  if(TN>0){ ctx.fillStyle='#ffffff10'; const k0=Math.max(0,idx-TN+1);
+    ctx.fillRect(xs(k0),T,xs(idx)-xs(k0),PH); }
+  // 两条线
+  ctx.lineWidth=1.6;
+  ctx.strokeStyle='#58d5f0'; ctx.beginPath();
+  for(let i=0;i<n;i++) i?ctx.lineTo(xs(i),yL(MKT.lev[i])):ctx.moveTo(xs(i),yL(MKT.lev[i]));
+  ctx.stroke();
+  ctx.strokeStyle='#ff7b93'; ctx.beginPath();
+  for(let i=0;i<n;i++) i?ctx.lineTo(xs(i),yR(MKT.rz[i])):ctx.moveTo(xs(i),yR(MKT.rz[i]));
+  ctx.stroke();
+  // 当前回放日游标
+  ctx.strokeStyle='#fff'; ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(xs(idx),T);ctx.lineTo(xs(idx),T+PH);ctx.stroke();
+  ctx.fillStyle='#fff'; ctx.beginPath();
+  ctx.moveTo(xs(idx)-4,T);ctx.lineTo(xs(idx)+4,T);ctx.lineTo(xs(idx),T+6);ctx.fill();
+  TL.geom={L,PW,n};
+}
+function tlScrub(e){
+  if(!TL.geom) return;
+  const b=TL.cv.getBoundingClientRect(), g=TL.geom;
+  const i=Math.max(0,Math.min(g.n-1,Math.round((e.clientX-b.left-g.L)/g.PW*(g.n-1))));
+  $('slider').value=i; renderAll();
+}
+let tlDrag=false;
+TL.cv.onmousedown=e=>{ tlDrag=true; if(playT) playToggle(); tlScrub(e); };
+window.addEventListener('mousemove',e=>{ if(tlDrag) tlScrub(e); });
+window.addEventListener('mouseup',()=>tlDrag=false);
+
+// ── 播放 ──
+let playT=null;
+function playToggle(){
+  if(playT){ clearInterval(playT); playT=null; $('playBtn').textContent='▶ 播放'; return; }
+  if(+$('slider').value>=DATA.dates.length-1) $('slider').value=0;   // 从头播
+  $('playBtn').textContent='⏸ 暂停';
+  playT=setInterval(()=>{
+    const s=+$('slider').value;
+    if(s>=DATA.dates.length-1){ playToggle(); return; }
+    $('slider').value=s+1; renderAll();
+  }, +$('speed').value);
+}
+$('playBtn').onclick=playToggle;
+$('speed').onchange=()=>{ if(playT){ playToggle(); playToggle(); } };
+$('trail').onchange=renderAll;
+
+// ── 表格 ──
+function renderTbl(){
+  const key=$('sort').value;
+  const fTxt=($('q').value||'').trim();
+  let rows=[...ROWS];
+  if(fTxt) rows=rows.filter(r=>r.name.includes(fTxt)||r.tc.includes(fTxt));
+  rows.sort((a,b)=>{
+    if(key==='lev')return b.lev-a.lev; if(key==='pctBal')return b.pctBal-a.pctBal;
+    if(key==='rzye')return b.rzye-a.rzye; if(key==='d5')return (b.d5||-9)-(a.d5||-9);
+    return qScore(b)-qScore(a); });
+  COLS=[['行业','name'],['代码','tc'],['融资余额亿','rzye'],['余额分位','pctBal'],['杠杆率%','lev'],
+    ['杠杆分位','pctLev'],['融资5日%','d5'],['融资20日%','d20'],['流通市值亿','circ']];
+  $('tbl').querySelector('thead').innerHTML='<tr>'+COLS.map(c=>`<th data-k="${c[1]}">${c[0]}</th>`).join('')+'</tr>';
+  document.querySelectorAll('#tbl th').forEach(th=>th.onclick=()=>{
+    const k=th.dataset.k; const cur=$('sort').value;
+    const map={name:'rzye',tc:'rzye',pctBal:'pctBal',lev:'lev',pctLev:'lev',d5:'d5',d20:'d5',circ:'rzye'};
+    $('sort').value=map[k]||cur; renderAll(); });
+  $('tbl').querySelector('tbody').innerHTML=rows.map(r=>`<tr data-tc="${r.tc}" class="${r.tc===sel?'sel':''}">
+    <td>${r.name}</td><td style="color:#8b949e">${r.tc}</td>
+    <td>${r.rzye.toFixed(1)}</td>
+    <td class="${r.pctBal>=80?'up':(r.pctBal<=20?'dn':'')}">${r.pctBal.toFixed(0)}</td>
+    <td class="${r.lev>=ROWS[0].levMed?'up':''}">${r.lev.toFixed(2)}</td>
+    <td>${r.pctLev.toFixed(0)}</td>
+    <td class="${r.d5>0?'up':'dn'}">${r.d5==null?'—':(r.d5*100).toFixed(2)}</td>
+    <td class="${r.d20>0?'up':'dn'}">${r.d20==null?'—':(r.d20*100).toFixed(2)}</td>
+    <td style="color:#8b949e">${r.circ.toFixed(0)}</td></tr>`).join('');
+  document.querySelectorAll('#tbl tbody tr').forEach(tr=>{
+    tr.onclick=()=>{ sel=(sel===tr.dataset.tc)?null:tr.dataset.tc; drawScat(); renderTbl(); };
+    tr.ondblclick=()=>openHist(tr.dataset.tc); });
+}
+
+// ── 历史弹窗 ──
+const HIST={cv:$('hist'),w:0,h:0};
+function histResize(){
+  const box=$('modalBox'); HIST.w=Math.min(innerWidth*0.86,1180); HIST.h=520;
+  HIST.cv.width=HIST.w*DPR; HIST.cv.height=HIST.h*DPR;
+  HIST.cv.style.width=HIST.w+'px'; HIST.cv.style.height=HIST.h+'px';
+  drawHist();
+}
+function drawHist(){
+  if(!sel) return; const r=DATA.ind[sel], n=DATA.dates.length;
+  const x0=Math.max(0,Math.min(VL.x0,n-2)), x1=Math.max(x0+2,Math.min(VL.x1,n));
+  VL={x0,x1};
+  const ctx=HIST.cv.getContext('2d'); ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,HIST.w,HIST.h);
+  const L=64,R=56,T=10,Bm=26, PW=HIST.w-L-R;
+  const h1=(HIST.h-T-Bm)*0.56, T2=T+h1+30, h2=HIST.h-T2-Bm;
+  const xs=i=>L+(i-x0)/(x1-x0-1)*PW;
+  // 上: 融资余额(红)+分位(黄)
+  const rz=[],pb=[]; const W=+$('win').value;
+  for(let i=0;i<n;i++){ rz.push(r.rzye_yi[i]||0);
+    const lo=Math.max(0,i-W+1); let c=0; for(let j=lo;j<=i;j++) if(rz[j]<=rz[i])c++;
+    pb.push(c/(i-lo+1)*100); }
+  const rMax=Math.max(...rz.slice(x0,x1))*1.08||1;
+  const y1=v=>T+h1-(v/rMax)*h1, y1b=v=>T+h1-(v/100)*h1;
+  ctx.strokeStyle='#21262d';ctx.fillStyle='#8b949e';ctx.font='11px sans-serif';
+  for(let k=0;k<=4;k++){const yy=T+h1*k/4;ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(L+PW,yy);ctx.stroke();
+    ctx.textAlign='right';ctx.fillText((rMax*(1-k/4)).toFixed(0),L-6,yy+4);
+    ctx.textAlign='left';ctx.fillStyle='#f9c';ctx.fillText((100*(1-k/4)).toFixed(0)+'%',L+PW+6,yy+4);ctx.fillStyle='#8b949e';}
+  ctx.lineWidth=1.6;
+  ctx.strokeStyle='#f9c';ctx.beginPath();for(let i=x0;i<x1;i++)i===x0?ctx.moveTo(xs(i),y1b(pb[i])):ctx.lineTo(xs(i),y1b(pb[i]));ctx.stroke();
+  ctx.strokeStyle='#ff7b93';ctx.beginPath();for(let i=x0;i<x1;i++)i===x0?ctx.moveTo(xs(i),y1(rz[i])):ctx.lineTo(xs(i),y1(rz[i]));ctx.stroke();
+  ctx.fillStyle='#ff7b93';ctx.textAlign='left';ctx.font='bold 11px sans-serif';ctx.fillText('融资余额(亿)',L+4,T+12);
+  ctx.fillStyle='#f9c';ctx.textAlign='right';ctx.fillText('余额分位%',L+PW-4,T+12);
+  // 下: 杠杆率(青)
+  const lv=r.lev; const lvs=lv.slice(x0,x1).filter(v=>v>0);
+  const lMin=Math.max(0,Math.min(...lvs)*0.9), lMax=Math.max(...lvs)*1.1||1;
+  const y2=v=>T2+h2-(v-lMin)/(lMax-lMin)*h2;
+  ctx.strokeStyle='#21262d';ctx.font='11px sans-serif';
+  for(let k=0;k<=3;k++){const yy=T2+h2*k/3;ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(L+PW,yy);ctx.stroke();
+    ctx.textAlign='right';ctx.fillStyle='#8b949e';ctx.fillText((lMax-(lMax-lMin)*k/3).toFixed(2)+'%',L-6,yy+4);}
+  ctx.strokeStyle='#58d5f0';ctx.lineWidth=1.8;ctx.beginPath();
+  for(let i=x0;i<x1;i++)i===x0?ctx.moveTo(xs(i),y2(lv[i])):ctx.lineTo(xs(i),y2(lv[i]));ctx.stroke();
+  ctx.fillStyle='#58d5f0';ctx.textAlign='left';ctx.font='bold 11px sans-serif';ctx.fillText('杠杆率%(融资/流通市值)',L+4,T2+12);
+  // 日期轴
+  ctx.fillStyle='#8b949e';ctx.textAlign='center';ctx.font='11px sans-serif';
+  for(let i=x0;i<x1;i+=Math.ceil((x1-x0)/8)){const d=DATA.dates[i];ctx.fillText(d.slice(4,6)+'/'+d.slice(6),xs(i),HIST.h-8);}
+  HIST.geom={L,PW,x0,x1,xs};
+}
+function openHist(tc){
+  sel=tc; const r=DATA.ind[tc], n=DATA.dates.length;
+  VL={x0:Math.max(0,n-500),x1:n};
+  $('mgmTitle').textContent=`${r.name} (${tc}) · 杠杆历史`;
+  $('mgmSub').textContent=`${DATA.dates[0]} → ${DATA.dates[n-1]} · 共${n}个交易日`;
+  const row=ROWS.find(x=>x.tc===tc);
+  $('stat').innerHTML=row?[
+    ['融资余额',row.rzye.toFixed(1)+'亿'],['余额分位',row.pctBal.toFixed(0)+'%'],
+    ['杠杆率',row.lev.toFixed(2)+'%'],['杠杆分位',row.pctLev.toFixed(0)+'%'],
+    ['融资5日',(row.d5*100).toFixed(2)+'%'],['融资20日',(row.d20*100).toFixed(2)+'%'],
+    ['流通市值',row.circ.toFixed(0)+'亿']].map(c=>`<div class="card"><div class="k">${c[0]}</div><div class="v">${c[1]}</div></div>`).join(''):'';
+  $('modal').style.display='flex'; histResize();
+}
+HIST.cv.onwheel=e=>{ e.preventDefault();
+  const n=DATA.dates.length, span=VL.x1-VL.x0, f=e.deltaY>0?1.42:0.72, ns=Math.max(30,Math.min(n,span*f));
+  const cx=VL.x0+span/2; VL={x0:Math.max(0,Math.round(cx-ns/2)),x1:0}; VL.x1=Math.min(n,VL.x0+Math.round(ns)); drawHist(); };
+let drag=null;
+HIST.cv.onmousedown=e=>{drag={x:e.clientX,v0:VL.x0,v1:VL.x1};};
+window.addEventListener('mousemove',e=>{ if(!drag)return;
+  const {PW}=HIST.geom,n=DATA.dates.length,span=drag.v1-drag.v0;
+  const dx=(e.clientX-drag.x)/PW*span; VL.x0=Math.max(0,Math.round(drag.v0-dx)); VL.x1=Math.min(n,VL.x0+span); drawHist(); });
+window.addEventListener('mouseup',()=>drag=null);
+HIST.cv.ondblclick=()=>{ const n=DATA.dates.length; VL={x0:Math.max(0,n-500),x1:n}; drawHist(); };
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ if($('modal').style.display==='flex'){$('modal').style.display='none';}
+    else { sel=null; drawScat(); renderTbl(); } } });
+
+// ── 总渲染 ──
+function renderAll(){
+  const n=DATA.dates.length, i=+$('slider').value;
+  ROWS=calc(i);
+  const levs=ROWS.map(r=>r.lev).sort((a,b)=>a-b); const levMed=levs[Math.floor(levs.length/2)];
+  ROWS.forEach(r=>r.levMed=levMed);
+  $('dateLabel').textContent=DATA.dates[i]+(i===n-1?' (最新)':' ⟵ 回放');
+  drawScat(); drawTL(); renderTbl();
+  try{localStorage.setItem('ml_cfg',JSON.stringify({w:$('win').value,s:$('sort').value,l:$('layout').value,tr:$('trail').value,sp:$('speed').value}));}catch(_){}
+}
+function applyLayout(){
+  const l=$('layout').value, wrap=$('wrap');
+  if(l==='h'){wrap.style.flexDirection='row';$('left').style.display='';$('right').style.flex='1 1 auto';}
+  if(l==='v'){wrap.style.flexDirection='column';$('left').style.display='';$('right').style.flex='1 1 auto';}
+  if(l==='t'){$('left').style.display='none';}
+  scatResize();
+}
+$('win').onchange=renderAll; $('sort').onchange=renderAll;
+$('slider').oninput=renderAll; $('q').oninput=()=>{drawScat();renderTbl();};
+$('btnLatest').onclick=()=>{$('slider').value=DATA.dates.length-1;renderAll();};
+$('layout').onchange=applyLayout;
+window.addEventListener('resize',()=>{scatResize(); if($('modal').style.display==='flex')histResize();});
+
+// ── 启动 ──
+fetch('margin_leverage.json').then(r=>r.json()).then(j=>{
+  DATA=j; const n=DATA.dates.length;
+  $('slider').max=n-1; $('slider').value=n-1;
+  $('meta').textContent=`截至 ${DATA.dates[n-1]} · ${n}个交易日 · ${Object.keys(DATA.ind).length}行业 · 生成于 ${DATA.meta.generated}`;
+  try{ const cfg=JSON.parse(localStorage.getItem('ml_cfg')||'{}');
+    if(cfg.w)$('win').value=cfg.w; if(cfg.s)$('sort').value=cfg.s; if(cfg.l)$('layout').value=cfg.l;
+    if(cfg.tr)$('trail').value=cfg.tr; if(cfg.sp)$('speed').value=cfg.sp; }catch(_){}
+  buildMkt(); applyLayout(); renderAll();
+  const c=new URLSearchParams(location.search).get('c');
+  if(c&&DATA.ind[c]) openHist(c);
+});
+</script>
+</body>
+</html>

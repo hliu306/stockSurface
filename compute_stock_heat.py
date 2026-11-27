@@ -33,6 +33,8 @@ u = pd.read_parquet(os.path.join(BASE, 'ths_universe.parquet'))
 # universe: ths_industry, ths_code, code (6-digit), stock_name -> ts_code = code + .SZ/.SH/.BJ
 def to_ts(c):
     c = str(c).zfill(6)
+    if c.startswith(('92', '4', '8')):
+        return c + '.BJ'
     if c.startswith(('6', '9', '5')):
         return c + '.SH'
     if c.startswith(('4', '8')):

@@ -114,11 +114,26 @@ def fetch_daily_incremental(dates):
 
     if new_rows:
         new_df = pd.concat(new_rows, ignore_index=True)
+        # dtype guard: tushare may return trade_date as str for fresh same-day data
+        new_df['trade_date'] = pd.to_numeric(new_df['trade_date'], errors='coerce').astype('int64')
+        new_df = new_df.dropna(subset=['trade_date'])
         combined = pd.concat([cache, new_df], ignore_index=True)
         combined = combined.drop_duplicates(subset=['ts_code', 'trade_date'])
         combined = combined.sort_values(['ts_code', 'trade_date']).reset_index(drop=True)
-        combined.to_parquet(CACHE, index=False)
-        log(f"Cache更新: +{len(new_df)} rows → total {len(combined)} rows")
+        # ★三步铁律: ①持久盘快照 ②临时文件+原子替换 ③回读验证
+        import os as _os, shutil as _sh, glob as _glob
+        bdir = '/mnt/e/backup/cache_td_v2'
+        _os.makedirs(bdir, exist_ok=True)
+        _sh.copy2(CACHE, f'{bdir}/cache_td_v2_{time.strftime("%Y%m%d_%H%M")}.parquet')
+        olds = sorted(_glob.glob(f'{bdir}/cache_td_v2_*.parquet'))
+        for f in olds[:-7]:
+            _os.remove(f)   # keep last 7 snapshots
+        tmp = CACHE + '.tmp'
+        combined.to_parquet(tmp, index=False)
+        _os.replace(tmp, CACHE)
+        chk = pd.read_parquet(CACHE, columns=['trade_date'])
+        assert len(chk) == len(combined) and int(chk.trade_date.max()) == int(combined.trade_date.max()), 'read-back verify failed'
+        log(f"Cache更新: +{len(new_df)} rows → total {len(combined)} rows (backup+atomic+verified)")
         return len(new_df)
     return 0
 

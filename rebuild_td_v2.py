@@ -3,10 +3,6 @@
 重建 data.json — 2015至今全历史
 策略: tushare pro.daily per-trade-date, 1.25s间隔(48次/分<50次限制)
 """
-from pathlib import Path
-import os
-BASE_DIR = str(Path(__file__).resolve().parent)
-
 import tushare as ts
 import pandas as pd
 import numpy as np
@@ -15,19 +11,19 @@ from datetime import datetime
 
 PRO = ts.pro_api()
 
-si = pd.read_parquet(os.path.join(BASE_DIR, 'stock_industry.parquet'))
+si = pd.read_parquet('/mnt/e/stockSurface/stock_industry.parquet')
 code_industry = dict(zip(si['ts_code'], si['industry']))
 valid_tscodes = set(si['ts_code'].tolist())
 print(f"股票数: {len(valid_tscodes)}")
 
 # ── 交易日历 (从本地json，不用tushare trade_cal) ──
 import json as _json
-with open(os.path.join(BASE_DIR, 'trade_days.json')) as _f:
+with open('/mnt/e/stockSurface/trade_days.json') as _f:
     dates = _json.load(_f)
 print(f"交易日: {len(dates)} 天 ({dates[0]}~{dates[-1]})")
 
 # ── 缓存 ──
-CACHE = os.path.join(BASE_DIR, 'cache_td_v2.parquet')
+CACHE = '/mnt/e/stockSurface/cache_td_v2.parquet'
 done = set()
 if os.path.exists(CACHE):
     cached = pd.read_parquet(CACHE)
@@ -145,7 +141,7 @@ for date, g in full.groupby('date_str'):
 decile_out.sort(key=lambda x: (x['date_str'], x['decile']))
 
 out = {'daily': daily_out, 'industry': industry_out, 'decile': decile_out}
-OUT = os.path.join(BASE_DIR, 'data.json')
+OUT = '/mnt/e/stockSurface/data.json'
 with open(OUT, 'w') as f: json.dump(out, f, ensure_ascii=False, allow_nan=False)
 sz = os.path.getsize(OUT) / 1024 / 1024
 print(f"\n✅ {OUT} ({sz:.1f}MB)")

@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 """Simple HTTP server with no-cache headers for stockSurface dev."""
-from pathlib import Path
-import os
-BASE_DIR = str(Path(__file__).resolve().parent)
-
 import http.server
 import socketserver
 
 PORT = 8765
-DIR = BASE_DIR
+DIR = '/mnt/e/stockSurface'
 
 class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):

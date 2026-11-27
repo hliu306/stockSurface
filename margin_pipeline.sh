@@ -38,6 +38,16 @@ D1=$(date -d "-9 days" +%Y%m%d)
 /usr/bin/python3.12 $BASE/ths_kline_daily.py >> $LOG 2>&1 || {
   bash $ALERT KLINE_FAIL "ths_kline日更退出码非0"; }
 
+# ②b 杠杆温度计数据(融资分位×真实杠杆率): 市值推导+行业聚合
+/usr/bin/python3.12 $BASE/circ_mv_build.py >> $LOG 2>&1 || {
+  bash $ALERT CIRCMV_FAIL "circ_mv_build退出码非0" ; }
+/usr/bin/python3.12 $BASE/margin_leverage_build.py >> $LOG 2>&1 || {
+  bash $ALERT MGNLEV_FAIL "margin_leverage_build退出码非0"; }
+/usr/bin/python3.12 $BASE/sector_px_build.py >> $LOG 2>&1 || {
+  bash $ALERT SECTORPX_FAIL "sector_px_build退出码非0"; }
+/usr/bin/python3.12 $BASE/lev_corr_build.py >> $LOG 2>&1 || {
+  bash $ALERT LEVCORR_FAIL "lev_corr_build退出码非0"; }
+
 # ②c 板块强度页数据重建(sector_strength.html 数据源)
 /usr/bin/python3.12 $BASE/sector_close_build.py >> $LOG 2>&1 || {
   bash $ALERT SECTOR_FAIL "sector_close构建退出码非0"; }

@@ -10,19 +10,15 @@
 
 输出: market_states.json
 """
-from pathlib import Path
-import os
-BASE_DIR = str(Path(__file__).resolve().parent)
-
 import pandas as pd
 import numpy as np
 import json, os, sys
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import squareform
 
-OUT = os.path.join(BASE_DIR, 'market_states.json')
-CACHE = os.path.join(BASE_DIR, 'cache_td_v2.parquet')
-SI = os.path.join(BASE_DIR, 'stock_industry.parquet')
+OUT = '/mnt/e/stockSurface/market_states.json'
+CACHE = '/mnt/e/stockSurface/cache_td_v2.parquet'
+SI = '/mnt/e/stockSurface/stock_industry.parquet'
 
 print("加载数据...")
 df = pd.read_parquet(CACHE)

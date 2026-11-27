@@ -3,18 +3,14 @@
 计算市场状态评分 + 板块评分 + 周期阶段
 输出: market_score.json
 """
-from pathlib import Path
-import os
-BASE_DIR = str(Path(__file__).resolve().parent)
-
 import pandas as pd
 import numpy as np
 import json, os, sys
 from collections import defaultdict
 
-CACHE = os.path.join(BASE_DIR, 'cache_td_v2.parquet')
-SI = os.path.join(BASE_DIR, 'stock_industry.parquet')
-OUT = os.path.join(BASE_DIR, 'market_score.json')
+CACHE = '/mnt/e/stockSurface/cache_td_v2.parquet'
+SI = '/mnt/e/stockSurface/stock_industry.parquet'
+OUT = '/mnt/e/stockSurface/market_score.json'
 
 print("加载数据...")
 df = pd.read_parquet(CACHE)
@@ -324,7 +320,7 @@ def deep_clean_nan(obj):
 output = deep_clean_nan(output)
 
 with open(OUT, 'w') as f:
-    json.dump(output, f, ensure_ascii=False, allow_nan=False)
+    json.dump(output, f, ensure_ascii=False, allow_nan=False, default=int)
 sz = os.path.getsize(OUT) / 1024
 print(f"\n✅ {OUT} ({sz:.0f}KB)")
 print(f"   market: {len(market_out)} days")

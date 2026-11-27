@@ -31,19 +31,34 @@ dates_old = set(pd.read_parquet(CACHE, columns=['trade_date'])['trade_date'].uni
 cache_max = int(max(dates_old))
 log(f'cache max={cache_max}, {len(dates_old)} days')
 
+# freshness source of truth = HEAT chain output date (not cache): if heat is
+# already at cache_max, nothing to recompute even when cache was updated externally.
+_heat_dates_latest = cache_max
+try:
+    _t = json.load(open(os.path.join(BASE, 'stock_heat_tier.json')))
+    _heat_dates_latest = int(_t['dates'][-1])
+except Exception:
+    pass
+log(f'heat/tier latest={_heat_dates_latest}')
+
 pro = ts.pro_api()
 missing = []
 d = today
 for _ in range(8):
     ds = d.strftime('%Y%m%d')
-    if int(ds) > cache_max:
-        try:
-            tdf = pro.daily(trade_date=ds)
-            if tdf is not None and len(tdf) > 100:
-                missing.append(ds); log(f'  new trade day {ds}: {len(tdf)} rows')
-            time.sleep(0.4)
-        except Exception as e:
-            log(f'  probe {ds} err {str(e)[:60]}')
+    if int(ds) > _heat_dates_latest:
+        if int(ds) in dates_old:
+            # cache already holds this day (e.g. 16:03 update_all pulled it) — it IS a
+            # real trade day; regen chain even if tushare probe would fail later
+            missing.append(ds); log(f'  cache has {ds}: counts as trade day')
+        else:
+            try:
+                tdf = pro.daily(trade_date=ds)
+                if tdf is not None and len(tdf) > 100:
+                    missing.append(ds); log(f'  new trade day {ds}: {len(tdf)} rows')
+                time.sleep(0.4)
+            except Exception as e:
+                log(f'  probe {ds} err {str(e)[:60]}')
     d -= datetime.timedelta(days=1)
 missing.sort()
 
@@ -56,6 +71,8 @@ si = pd.read_parquet(os.path.join(BASE, 'ths_universe.parquet'))
 valid = set(si['code'])
 new_rows = []
 for ds in missing:
+    if int(ds) in dates_old:
+        continue  # cache already holds this day; downstream regen doesn't need a re-fetch
     for att in range(3):
         try:
             tdf = pro.daily(trade_date=ds)
@@ -71,31 +88,43 @@ for ds in missing:
             else:
                 time.sleep(5)
 
-if not new_rows:
+if not new_rows and not any(int(ds) in dates_old for ds in missing):
     log('no rows fetched'); sys.exit(1)
 
-new_df = pd.concat(new_rows, ignore_index=True)
+_cache_days = [ds for ds in missing if int(ds) in dates_old]
+if new_rows:
+    new_df = pd.concat(new_rows, ignore_index=True)
+else:
+    # all missing days already in cache — skip fetch/append, regen downstream only
+    log(f'cache already holds all {len(_cache_days)} days -> regen downstream chain only')
 cache = pd.read_parquet(CACHE)
 # align schema: cache has ONLY these 6 cols; keep exactly them, dtypes str/int32/float32
 COLS = ['ts_code', 'trade_date', 'close', 'amount', 'pre_close', 'vol']
-new_df = new_df[COLS].copy()
-new_df['trade_date'] = new_df['trade_date'].astype('int32')
-for col in ['close', 'amount', 'pre_close', 'vol']:
-    new_df[col] = new_df[col].astype('float32')
-new_df['ts_code'] = new_df['ts_code'].astype(str)
-combined = pd.concat([cache, new_df], ignore_index=True)
-combined = combined.drop_duplicates(subset=['ts_code','trade_date'])
-combined = combined.sort_values(['ts_code','trade_date']).reset_index(drop=True)
-# verify BEFORE replace
-assert len(combined) > len(cache), 'no growth after concat'
-assert combined['close'].isna().sum() == 0, 'close nulls after concat'
-tmp = CACHE + '.tmp'
-combined.to_parquet(tmp, index=False)
-# read-back verify
-chk = pd.read_parquet(tmp, columns=['trade_date','close'])
-assert max(chk['trade_date']) == int(missing[-1]), f'last date mismatch {max(chk["trade_date"])} vs {missing[-1]}'
-os.replace(tmp, CACHE)
-log(f'cache updated: +{len(new_df)} rows -> {len(combined)} rows, last={missing[-1]}')
+if new_rows:
+    new_df = new_df[COLS].copy()
+    new_df['trade_date'] = new_df['trade_date'].astype('int32')
+    for col in ['close', 'amount', 'pre_close', 'vol']:
+        new_df[col] = new_df[col].astype('float32')
+    new_df['ts_code'] = new_df['ts_code'].astype(str)
+    # drop rows already present in cache (e.g. update_all wrote today first)
+    _have = set(zip(cache['ts_code'], cache['trade_date'].astype('int32')))
+    new_df = new_df[~pd.Series(list(zip(new_df['ts_code'], new_df['trade_date'])), index=new_df.index).isin(_have)]
+    if len(new_df) == 0:
+        log('cache already holds all missing days -> regen downstream chain only')
+    else:
+        combined = pd.concat([cache, new_df], ignore_index=True)
+        combined = combined.drop_duplicates(subset=['ts_code','trade_date'])
+        combined = combined.sort_values(['ts_code','trade_date']).reset_index(drop=True)
+        # verify BEFORE replace
+        assert len(combined) > len(cache), 'no growth after concat'
+        assert combined['close'].isna().sum() == 0, 'close nulls after concat'
+        tmp = CACHE + '.tmp'
+        combined.to_parquet(tmp, index=False)
+        # read-back verify
+        chk = pd.read_parquet(tmp, columns=['trade_date','close'])
+        assert max(chk['trade_date']) == int(missing[-1]), f'last date mismatch {max(chk["trade_date"])} vs {missing[-1]}'
+        os.replace(tmp, CACHE)
+        log(f'cache updated: +{len(new_df)} rows -> {len(combined)} rows, last={missing[-1]}')
 
 # ── Step 3: regen downstream chain
 ok = run('compute_stock_heat.py', 'heat')

@@ -2,7 +2,7 @@
    用法: 必须在隔离场景里跑 —— 打开 http://127.0.0.1:8791/replay/v2.html?scene=v2_test 后, 在该标签页的脚本环境执行本文件全部内容并取返回值。
          整个脚本约 30~90 秒, 须异步启动后轮询结果 (单次等待会超过浏览器调试通道的响应上限)。跑完删除 saves/v2_test.json。
    A5 的"旧存档文件哈希不变"须在页面外用 md5sum 核对; 本脚本只写当前 URL 指定的 v2_ 场景。
-   覆盖: A1 时钟不变量 | A2 防偷看不变量 | A3/A4 无数据与停牌焦点 | 执行规则(打板成交/一字板/T+1/回退) | S1 面板对账 | 未来锁死与回放控件 */
+   覆盖: A1 时钟不变量 | A2 防偷看不变量 | A3/A4 无数据与停牌焦点 | 执行规则(打板成交/一字板/T+1/回退) | S1 面板对账 | 未来锁死与回放控件 | 跳到最新 */
 (async () => {
   const R = window.__replay;
   if (!R) return JSON.stringify({ error: 'no __replay hook' });
@@ -124,8 +124,19 @@
                   && a5.orders.filter(o => !o.expired).length === 0 && s5.playing === false
                   && played >= 2 && played <= 9 && stopped && kR === t5 + played + 1 && kRs === t5 + played + 1 && kL === t5 + played
                   && kHome === 0 && kHomeSeen === 0 && kHomeStart === 0 && okRestart && s6.t === 2400 && s6.seenMax === 2400 && s6.start === 2400 }; }
+    /* 跳到最新: 未来锁死的唯一例外 —— 一键逐日经过到最后一日(途中委托照常成交); 已在最新一日时不动; End 键 */
+    { R.reset(); await R.ready(); const NL = R.nDays();
+      const okStart = R.startAt(20240927); await R.setFocus('000069.SZ'); await R.ready(); document.getElementById('qty').value = '100';
+      const b = R.board(); await R.ready();
+      const ok = await R.jumpLatest(); await R.ready(); const s1 = R.state(), a1 = JSON.parse(s1.account);
+      const again = await R.jumpLatest(); const s2 = R.state();
+      const okBack = R.startAt(2400); await R.ready(); await key('End'); const s3 = R.state();
+      rep.latest = { NL, okStart, b: b.ok, ok, t1: s1.t, seen1: s1.seenMax, date1: s1.date, fills: a1.fills.length, fillDate: a1.fills[0] && a1.fills[0].d,
+        pending: a1.orders.filter(o => !o.expired).length, toast1: s1.toast, again, toast2: s2.toast, endT: s3.t, endSeen: s3.seenMax,
+        pass: okStart && b.ok && ok && s1.t === NL - 1 && s1.seenMax === NL - 1 && a1.fills.length === 1 && a1.fills[0].d > '20240930' && a1.orders.filter(o => !o.expired).length === 0
+                  && again === false && s2.t === NL - 1 && s2.toast.indexOf('已经在最新一日') >= 0 && okBack && s3.t === NL - 1 && s3.seenMax === NL - 1 }; }
   } catch (e) { rep.error = String(e && e.stack || e); }
   await fin();
-  rep.cleanup = R.state().account; rep.allPass = !rep.error && ['A1', 'A2', 'A3', 'A4', 'engine', 'open', 'panels', 'controls'].every(k => rep[k] && rep[k].pass);
+  rep.cleanup = R.state().account; rep.allPass = !rep.error && ['A1', 'A2', 'A3', 'A4', 'engine', 'open', 'panels', 'controls', 'latest'].every(k => rep[k] && rep[k].pass);
   return JSON.stringify(rep);
 })()

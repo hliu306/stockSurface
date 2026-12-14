@@ -2,7 +2,7 @@
    用法: 必须在隔离场景里跑 —— 打开 http://127.0.0.1:8791/replay/v2.html?scene=v2_test 后, 在该标签页的脚本环境执行本文件全部内容并取返回值。
          整个脚本约 30~90 秒, 须异步启动后轮询结果 (单次等待会超过浏览器调试通道的响应上限)。跑完删除 saves/v2_test.json。
    A5 的"旧存档文件哈希不变"须在页面外用 md5sum 核对; 本脚本只写当前 URL 指定的 v2_ 场景。
-   覆盖: A1 时钟不变量 | A2 防偷看不变量 | A3/A4 无数据与停牌焦点 | 执行规则(打板成交/一字板/T+1/回退) | S1 面板对账 | 回放控件(开始/播放/锁定/快捷键) */
+   覆盖: A1 时钟不变量 | A2 防偷看不变量 | A3/A4 无数据与停牌焦点 | 执行规则(打板成交/一字板/T+1/回退) | S1 面板对账 | 未来锁死与回放控件 */
 (async () => {
   const R = window.__replay;
   if (!R) return JSON.stringify({ error: 'no __replay hook' });
@@ -30,7 +30,7 @@
           else if (op < 0.75) R.pan(Math.floor((rnd() - 0.5) * 120));
           else await R.setFocus(codes[Math.floor(rnd() * codes.length)]);
           await R.ready(); const s = R.state();
-          if (!(s.r === s.t - s.woff && s.r >= 0 && s.r <= s.t && s.t <= s.seenMax && s.drawn.focus.maxIdx <= s.r && s.drawn.timebar.maxIdx === s.r && s.drawn.heat.maxIdx <= s.r)) bad++;
+          if (!(s.r === s.t - s.woff && s.r >= 0 && s.r <= s.t && s.t <= s.seenMax && s.start <= s.t && s.drawn.focus.maxIdx <= s.r && s.drawn.timebar.maxIdx === s.r && s.drawn.heat.maxIdx <= s.r)) bad++;
           if (s.seenMax < prevSeen) seenBad++; prevSeen = s.seenMax; }
         return { bad, seenBad, moves }; };
       R.reset(); if (R.state().mode !== 'review') R.setMode('review'); await R.jump(2400); await R.ready();
@@ -90,21 +90,40 @@
       rep.panels = { heatRows: R.heatRows(), heatMax: s.drawn.heat.maxIdx, r: s.r, hUp, hBr, hDn, nInd, indCode, hFil, rowsFil,
         pass: R.heatRows() === 90 && s.drawn.heat.maxIdx === s.r && hUp.indexOf(tot + ' 只') >= 0 && hUp.indexOf('一字 ' + one) >= 0
                   && hBr.indexOf(brk + ' 只') >= 0 && hDn.indexOf(dn + ' 只') >= 0 && nInd === 90 && rowsFil > 0 && rowsFil < +allUp }; }
-    /* 回放控件: 从此日开始(清空账户, 未来遮罩) / 自动播放 / 锁定未来(禁止回退, 仍可重新开始) / 快捷键 */
+    /* 未来锁死 + 回放控件: 从此日开始(清空账户, 设起点) / 翻阅(转到·拖时间条·回退)不能越过已播放位置 / 播放(›·快进)逐日揭示 / 播放到此日途中逐日过引擎 / 不能翻到起点之前 / 快捷键 */
     { R.reset(); await R.ready();
       const okStart = R.startAt(2400); await R.ready(); const s0 = R.state(), a0 = JSON.parse(s0.account);
-      const t0 = s0.t; R.playToggle(); await new Promise(res => setTimeout(res, 1500)); R.stopPlay(); await R.ready();
-      const played = R.state().t - t0, stopped = R.state().playing === false;
-      R.setLock(true); const t1 = R.state().t; const back = await R.step(-3); await R.ready(); const lockedT = R.state().t;
-      await key('ArrowRight'); const kR = R.state().t; await key('ArrowLeft'); const kLlocked = R.state().t;
-      await key('Home'); const kHome = R.state().t, kHomeSeen = R.state().seenMax;
-      const okRestart = R.startAt(2400); await R.ready(); const s1 = R.state();
-      R.setLock(false); await key('ArrowLeft'); const kL = R.state().t;
-      rep.controls = { okStart, played, stopped, back, lockedSame: lockedT === t1, kR, kLlocked, kHome, kHomeSeen, okRestart, kL,
-        start: { t: s0.t, seen: s0.seenMax, fills: a0.fills.length, cash: a0.cash, mode: s0.mode },
-        pass: okStart && s0.t === 2400 && s0.seenMax === 2400 && a0.fills.length === 0 && a0.cash === 1000000 && s0.mode === 'sim'
-                  && played >= 2 && played <= 9 && stopped && back === false && lockedT === t1 && kR === t1 + 1 && kLlocked === t1 + 1
-                  && kHome === 0 && kHomeSeen === 0 && okRestart && s1.t === 2400 && s1.seenMax === 2400 && kL === 2399 }; }
+      const wall1 = await R.jump(2450), sW = R.state();                                            // 转到还没播放到的日期 → 拒绝, 时钟不动
+      const wall2 = await R.goTo(2500, true);                                                      // 拖动中越过已播放位置 → 拒绝
+      const tb = document.getElementById('tb'), rc = tb.getBoundingClientRect(), mouseup = () => window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      const tbClick = async fx => { tb.dispatchEvent(new MouseEvent('mousedown', { clientX: rc.left + rc.width * fx, clientY: rc.top + 20, bubbles: true })); await new Promise(res => setTimeout(res, 300)); mouseup(); await R.ready(); };
+      await tbClick(0.9); const sDrag = R.state();                                                 // 在遮罩区按下时间条
+      const okStep = await R.step(1); await R.ready(); const s1 = R.state();                       // › 逐日前进 → 揭示一天
+      const okFf = await R.step(5); await R.ready(); const s2 = R.state();                         // 5日» → 逐日过引擎的快进
+      const back = await R.jump(2400); await R.ready(); const s3 = R.state();                      // 往回翻: 已播放范围内允许
+      const before = await R.jump(2390); await R.ready(); const s4 = R.state();                    // 起点之前 → 停在起点
+      await R.jump(2406); await tbClick(0.02); const sEdge = R.state();                            // 把时间条拖到起点以左 → 停在起点
+      const okStart2 = R.startAt(20240927); await R.setFocus('000069.SZ'); await R.ready(); document.getElementById('qty').value = '100';
+      const b = R.board(); await R.ready();                                                        // 9/30 一字板的打板单
+      const okPU = R.playUntil(20241010); await new Promise(res => setTimeout(res, 900)); await R.ready();   // 播放到此日: 途中每一天都过引擎 → 10/08 成交
+      const s5 = R.state(), a5 = JSON.parse(s5.account), f5 = a5.fills[0];
+      const t5 = s5.t; R.playToggle(); await new Promise(res => setTimeout(res, 1500)); R.stopPlay(); await R.ready();   // 匀速播放
+      const played = R.state().t - t5, stopped = R.state().playing === false;
+      await key('ArrowRight'); const kR = R.state().t, kRs = R.state().seenMax; await key('ArrowLeft'); const kL = R.state().t;
+      await key('Home'); const kHome = R.state().t, kHomeSeen = R.state().seenMax, kHomeStart = R.state().start;
+      const okRestart = R.startAt(2400); await R.ready(); const s6 = R.state();
+      rep.controls = { okStart, wall1, wall2, wallToast: sW.toast, dragT: sDrag.t, okStep, okFf, back, before, edgeT: sEdge.t, b: b.ok, okPU,
+        pu: { date: s5.date, seen: s5.seenMax, t: s5.t, fills: a5.fills.length, fillDate: f5 && f5.d, pending: a5.orders.filter(o => !o.expired).length, toast: s5.toast, playing: s5.playing },
+        played, stopped, kR, kRs, kL, kHome, kHomeSeen, kHomeStart, okRestart,
+        start: { t: s0.t, seen: s0.seenMax, st: s0.start, fills: a0.fills.length, cash: a0.cash, mode: s0.mode },
+        pass: okStart && s0.t === 2400 && s0.seenMax === 2400 && s0.start === 2400 && a0.fills.length === 0 && a0.cash === 1000000 && s0.mode === 'sim'
+                  && wall1 === false && wall2 === false && sW.t === 2400 && sW.toast.indexOf('未来已锁死') >= 0 && sDrag.t === 2400
+                  && okStep && s1.t === 2401 && s1.seenMax === 2401 && okFf && s2.t === 2406 && s2.seenMax === 2406
+                  && back && s3.t === 2400 && s3.seenMax === 2406 && before && s4.t === 2400 && sEdge.t === 2400
+                  && b.ok && okPU && s5.date === '20241010' && s5.t === s5.seenMax && a5.fills.length === 1 && f5.d > '20240930' && f5.d <= '20241010'
+                  && a5.orders.filter(o => !o.expired).length === 0 && s5.playing === false
+                  && played >= 2 && played <= 9 && stopped && kR === t5 + played + 1 && kRs === t5 + played + 1 && kL === t5 + played
+                  && kHome === 0 && kHomeSeen === 0 && kHomeStart === 0 && okRestart && s6.t === 2400 && s6.seenMax === 2400 && s6.start === 2400 }; }
   } catch (e) { rep.error = String(e && e.stack || e); }
   await fin();
   rep.cleanup = R.state().account; rep.allPass = !rep.error && ['A1', 'A2', 'A3', 'A4', 'engine', 'open', 'panels', 'controls'].every(k => rep[k] && rep[k].pass);

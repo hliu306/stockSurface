@@ -86,10 +86,20 @@
       await R.setTab('up'); const hUp = R.listHead(); await R.setTab('broken'); const hBr = R.listHead(); await R.setTab('dn'); const hDn = R.listHead();
       await R.setTab('ind'); const nInd = document.querySelectorAll('#lt tbody tr[data-i]').length;
       const first = document.querySelector('#lt tbody tr[data-i]'); const indCode = first ? first.dataset.i : null; if (first) first.click(); await R.ready();
-      const hFil = R.listHead(), rowsFil = R.listRows(), allUp = hUp.split(' ').filter(x => /^\d+$/.test(x))[0];
-      rep.panels = { heatRows: R.heatRows(), heatMax: s.drawn.heat.maxIdx, r: s.r, hUp, hBr, hDn, nInd, indCode, hFil, rowsFil,
+      const hFil = R.listHead(), rowsFil = R.listRows(), tabFil = document.querySelector('#tabs button.on').dataset.tab;
+      const inInd = async mask => (await R.codesWith(s.r, mask, 0, 1e9)).map(x => x[0]).filter(c => R.indOf(c) === indCode).length;   // 该行业当日: mask=0 全部有数据, mask=2 封板
+      const nMem = await inInd(0), nSealInd = await inInd(2);
+      document.querySelector('#lt th[data-k="amt"]').click(); await R.ready();                    // 点表头 = 按成交额降序
+      const amts = [...document.querySelectorAll('#lt tbody tr[data-c]')].map(tr => parseFloat(tr.children[5].textContent)).filter(x => !isNaN(x));
+      const sortedDesc = amts.length > 1 && amts.every((v, i) => i === 0 || amts[i - 1] >= v);
+      await R.setTab('up'); const hUp2 = R.listHead(), rowsUp2 = R.listRows();                    // 其它榜单不受行业选择影响
+      await R.setTab('ind'); document.querySelector('#lt tbody tr[data-i="' + indCode + '"]').click(); await R.ready();
+      const toggledOff = document.querySelector('#tabs button.on').dataset.tab === 'ind' && !document.querySelector('#lt tbody tr.warn');   // 再点一次同一行业 = 取消选择(回到行业排名, 无高亮行)
+      rep.panels = { heatRows: R.heatRows(), heatMax: s.drawn.heat.maxIdx, r: s.r, hUp, hBr, hDn, nInd, indCode, hFil, tabFil, nMem, nSealInd, rowsFil, sortedDesc, hUp2, rowsUp2, toggledOff,
         pass: R.heatRows() === 90 && s.drawn.heat.maxIdx === s.r && hUp.indexOf(tot + ' 只') >= 0 && hUp.indexOf('一字 ' + one) >= 0
-                  && hBr.indexOf(brk + ' 只') >= 0 && hDn.indexOf(dn + ' 只') >= 0 && nInd === 90 && rowsFil > 0 && rowsFil < +allUp }; }
+                  && hBr.indexOf(brk + ' 只') >= 0 && hDn.indexOf(dn + ' 只') >= 0 && nInd === 90
+                  && tabFil === 'member' && rowsFil === nMem && nMem >= nSealInd && hFil.indexOf('全部 ' + nMem + ' 只') >= 0 && hFil.indexOf('· 涨停 ' + nSealInd + ' ·') >= 0 && sortedDesc
+                  && hUp2.indexOf(tot + ' 只') >= 0 && hUp2.indexOf('仅') < 0 && rowsUp2 === Math.min(80, tot) && toggledOff }; }
     /* 未来锁死 + 回放控件: 从此日开始(清空账户, 设起点) / 翻阅(转到·拖时间条·回退)不能越过已播放位置 / 播放(›·快进)逐日揭示 / 播放到此日途中逐日过引擎 / 不能翻到起点之前 / 快捷键 */
     { R.reset(); await R.ready();
       const okStart = R.startAt(2400); await R.ready(); const s0 = R.state(), a0 = JSON.parse(s0.account);

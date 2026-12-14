@@ -55,6 +55,7 @@ button.acc{border-color:var(--acc);color:var(--acc)}
 #lt td{text-align:right;padding:1px 5px;white-space:nowrap;border-bottom:1px solid #1c222b}
 #lt th:first-child,#lt td:first-child{text-align:left}
 #lt tbody tr{cursor:pointer} #lt tbody tr:hover{background:#21262d}
+#lt th[data-k]{cursor:pointer} #lt th[data-k]:hover{color:var(--acc)}
 </style>
 </head>
 <body>
@@ -92,7 +93,7 @@ button.acc{border-color:var(--acc);color:var(--acc)}
       <div id="heatscroll"><canvas id="heat"></canvas></div>
     </div>
     <div id="lists">
-      <div id="tabs"><button data-tab="up" class="on">涨停</button><button data-tab="broken">炸板</button><button data-tab="dn">跌停</button><button data-tab="streak">连板≥2</button><button data-tab="ind">行业排名</button></div>
+      <div id="tabs"><button data-tab="up" class="on">涨停</button><button data-tab="broken">炸板</button><button data-tab="dn">跌停</button><button data-tab="streak">连板≥2</button><button data-tab="ind">行业排名</button><button data-tab="member" title="选中行业的全部股票：涨跌幅、状态、连板、成交额、换手、流通市值；点表头可排序">行业内全部</button></div>
       <div id="lhead"></div>
       <div id="lscroll"><table id="lt"><thead></thead><tbody></tbody></table></div>
     </div>
@@ -503,12 +504,35 @@ function renderHeat() {                           // 只读 [L, r] 范围的行�
   el.heattitle.textContent = '90行业热力 · ' + (HEATMODE === 2 ? '板块评分(±0.5)' : HEATMODE ? '20日动量%' : '日涨跌幅%') + ' · 窗内均值排序 · 右缘 ' + fmtD(CAL[R0])
     + (S.indFilter ? ' · 选中行业: ' + (INDNAME.get(S.indFilter) || S.indFilter) : '');
 }
+let LSORT = { k: 'ret', d: -1 };                 // 行业内全部: 排序列与方向(-1 = 降序)
 function syncTabs() { el.tabs.querySelectorAll('button[data-tab]').forEach(b => { b.className = b.dataset.tab === S.tab ? 'on' : ''; }); }
 async function renderLists() {                    // 全部来自 T 日(=窗口右缘 r)的截面切片, 不含任何未来信息
   const R0 = r(), tb = el.lt.querySelector('tbody'), th = el.lt.querySelector('thead');
   const nm = c => { const u = U2.get(c); return (u && u.name) || ''; };
   const pct = v => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
   const sl = await loadSlice(R0);
+  if (S.tab === 'member') {                      // 行业内全部股票: 该行业当日有数据的每一只, 点表头排序
+    if (!S.indFilter) { const mine = IND_OF.get(S.focus); if (mine) S.indFilter = mine; }   // 没选行业时默认用焦点股所在行业
+    const iname = INDNAME.get(S.indFilter) || S.indFilter || '';
+    if (!S.indFilter || !sl) { th.innerHTML = ''; tb.innerHTML = '<tr><td colspan="8" class="small">' + (S.indFilter ? '截面数据缺失' : '先到「行业排名」点一个行业') + '</td></tr>';
+      el.lhead.textContent = fmtD(CAL[R0]) + ' 行业内全部 · 请选择行业'; return; }
+    const F = sl.flags, ST = sl.streak, rows = [], K = LSORT.k, num = v => (v === v ? v : -1e18);
+    let nSusp = 0;
+    for (let i = 0; i < sl.n; i++) { const c = CS_CODES[i]; if (IND_OF.get(c) !== S.indFilter) continue;
+      if (sl.ret[i] === -32768) { const u = U2.get(c); if (u && u.first <= CAL[R0] && CAL[R0] <= u.last) nSusp++; continue; }
+      rows.push(i); }
+    const val = i => K === 'streak' ? ST[i] : num(sl[K][i]);
+    rows.sort((a, b) => ((val(b) - val(a)) || (sl.ret[b] - sl.ret[a])) * -LSORT.d);   // d = -1 降序 / +1 升序
+    const cnt = p => rows.filter(p).length, nUp = cnt(i => sl.ret[i] > 0), nDn = cnt(i => sl.ret[i] < 0), nSeal = cnt(i => F[i] & 2),
+          nBrk = cnt(i => (F[i] & 1) && !(F[i] & 2)), nLd = cnt(i => F[i] & 16);
+    const hc = k => (K === k ? (LSORT.d < 0 ? ' ▼' : ' ▲') : '');
+    th.innerHTML = '<tr><th>代码</th><th>名称</th><th data-k="ret">涨跌%' + hc('ret') + '</th><th>状态</th><th data-k="streak">板' + hc('streak') + '</th><th data-k="amt">额(亿)' + hc('amt') + '</th><th data-k="turn">换手%' + hc('turn') + '</th><th data-k="fmv">流通(亿)' + hc('fmv') + '</th></tr>';
+    tb.innerHTML = rows.map(i => { const c = CS_CODES[i], t = sl.turn[i], fv = sl.fmv[i], f = F[i], st = (f & 4) ? '一字' : (f & 2) ? '涨停' : (f & 16) ? '跌停' : (f & 1) ? '炸板' : (f & 8) ? '触跌停' : '—';
+      return '<tr data-c="' + c + '"><td>' + c + '</td><td>' + nm(c) + '</td><td class="' + (sl.ret[i] >= 0 ? 'up' : 'dn') + '">' + pct(sl.ret[i] / 100) + '</td><td class="' + ((f & 3) ? 'up' : (f & 24) ? 'dn' : '') + '">' + st + '</td><td>' + ST[i] + '</td><td>' + sl.amt[i].toFixed(2) + '</td><td>' + (t === t ? t.toFixed(1) : '—') + '</td><td>' + (fv === fv ? fv.toFixed(0) : '—') + '</td></tr>'; }).join('')
+      || '<tr><td colspan="8" class="small">该行业当日没有数据</td></tr>';
+    el.lhead.textContent = fmtD(CAL[R0]) + ' ' + iname + ' 全部 ' + rows.length + ' 只 · 涨 ' + nUp + ' / 跌 ' + nDn + ' · 涨停 ' + nSeal + ' · 炸板 ' + nBrk + ' · 跌停 ' + nLd + (nSusp ? ' · 停牌 ' + nSusp : '') + ' · 点表头排序 · 点行切换焦点';
+    return;
+  }
   if (S.tab === 'ind') {
     if (!CROSS) return;
     const Nk = CROSS.codes.length, up = new Int32Array(Nk), dn = new Int32Array(Nk), se = new Int32Array(Nk), to = new Int32Array(Nk), am = new Float64Array(Nk);
@@ -520,13 +544,13 @@ async function renderLists() {                    // 全部来自 T 日(=窗口�
     th.innerHTML = '<tr><th>#</th><th>行业</th><th>涨跌%</th><th>涨停</th><th>触板</th><th>涨/跌</th><th>额(亿)</th></tr>';
     tb.innerHTML = order.map((k, i) => { const code = CROSS.codes[k];
       return '<tr data-i="' + code + '"' + (code === S.indFilter ? ' class="warn"' : '') + '><td>' + (i + 1) + '</td><td>' + (INDNAME.get(code) || code) + '</td><td class="' + (row[k] >= 0 ? 'up' : 'dn') + '">' + (row[k] == null ? '—' : pct(row[k])) + '</td><td>' + se[k] + '</td><td>' + to[k] + '</td><td>' + up[k] + '/' + dn[k] + '</td><td>' + am[k].toFixed(0) + '</td></tr>'; }).join('');
-    el.lhead.textContent = fmtD(CAL[R0]) + ' 行业排名（按日涨跌幅）· 点行 = 只看该行业的涨停股'; return;
+    el.lhead.textContent = fmtD(CAL[R0]) + ' 行业排名（按日涨跌幅）· 点行 = 该行业全部股票 · 再点一次取消'; return;
   }
   if (!sl) { tb.innerHTML = ''; th.innerHTML = ''; el.lhead.textContent = '截面数据缺失'; return; }
   const F = sl.flags, ST = sl.streak, rows = [];
   for (let i = 0; i < sl.n; i++) { if (sl.ret[i] === -32768) continue; const f = F[i]; let hit = false;
     if (S.tab === 'up') hit = !!(f & 2); else if (S.tab === 'broken') hit = !!(f & 1) && !(f & 2); else if (S.tab === 'dn') hit = !!(f & 16); else hit = !!(f & 2) && ST[i] >= 2;
-    if (hit && (!S.indFilter || IND_OF.get(CS_CODES[i]) === S.indFilter)) rows.push(i); }
+    if (hit) rows.push(i); }                     // 涨停/炸板/跌停/连板榜始终是全市场, 不受行业选择影响
   rows.sort((a, b) => (S.tab === 'up' || S.tab === 'streak') ? (ST[b] - ST[a]) || (sl.amt[b] - sl.amt[a]) : sl.amt[b] - sl.amt[a]);
   const name = { up: '涨停', broken: '炸板', dn: '跌停', streak: '连板≥2' }[S.tab], oneword = rows.filter(i => F[i] & 4).length;
   th.innerHTML = '<tr><th>代码</th><th>名称</th><th>板</th><th>涨跌%</th><th>额(亿)</th><th>换手%</th><th>流通(亿)</th><th>行业</th></tr>';
@@ -534,7 +558,7 @@ async function renderLists() {                    // 全部来自 T 日(=窗口�
     return '<tr data-c="' + c + '"><td>' + c + '</td><td>' + nm(c) + '</td><td class="' + (F[i] & 2 ? 'up' : '') + '">' + ST[i] + (F[i] & 4 ? ' 一字' : '') + '</td><td class="' + (sl.ret[i] >= 0 ? 'up' : 'dn') + '">' + pct(sl.ret[i] / 100) + '</td><td>' + sl.amt[i].toFixed(2) + '</td><td>' + (t === t ? t.toFixed(1) : '—') + '</td><td>' + (fv === fv ? fv.toFixed(0) : '—') + '</td><td>' + ((u && u.ind) || '') + '</td></tr>'; }).join('')
       || '<tr><td colspan="8" class="small">无</td></tr>';
   el.lhead.textContent = fmtD(CAL[R0]) + ' ' + name + ' ' + rows.length + ' 只' + (S.tab === 'up' ? '（一字 ' + oneword + '）' : '')
-    + (S.indFilter ? ' · 仅 ' + (INDNAME.get(S.indFilter) || S.indFilter) : '') + ' · 点行切换焦点';
+    + ' · 点行切换焦点';
 }
 async function renderReadout() {
   const R = r(); if (!MK || R >= MK.dates.length) { el.readout.textContent = ''; return; }
@@ -598,15 +622,20 @@ el.ods.addEventListener('click', e => { const b = e.target.closest('button[data-
 el.tabs.addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) { S.tab = b.dataset.tab; syncTabs(); renderLists(); } });
 el.heatmode.addEventListener('change', () => { HEATMODE = +el.heatmode.value; renderHeat(); });
 el.lt.addEventListener('click', e => {
+  const thx = e.target.closest('th[data-k]'); if (thx) { const k = thx.dataset.k; LSORT = { k, d: LSORT.k === k ? -LSORT.d : -1 }; return renderLists(); }   // 点表头排序: 首次降序, 再点升序
   const tr = e.target.closest('tr[data-c]'); if (tr) return setFocus(tr.dataset.c);
   const ti = e.target.closest('tr[data-i]'); if (!ti) return;
-  S.indFilter = S.indFilter === ti.dataset.i ? '' : ti.dataset.i;                 // 再点一次 = 取消行业筛选
-  if (S.indFilter) { S.tab = 'up'; syncTabs(); } renderLists(); renderHeat(); });
+  S.indFilter = S.indFilter === ti.dataset.i ? '' : ti.dataset.i;                 // 再点一次 = 取消选择
+  if (S.indFilter) { S.tab = 'member'; LSORT = { k: 'ret', d: -1 }; } else S.tab = 'ind';
+  syncTabs(); renderLists(); renderHeat(); });
 el.heat.addEventListener('mousemove', e => { if (!HM || !CROSS) return;           // 悬停读值: 行业 + 日期 + 数值
   const rc = el.heat.getBoundingClientRect(), di = HM.L + Math.floor((e.clientX - rc.left - HM.padL) / HM.colW), ri = Math.floor((e.clientY - rc.top) / HM.RH);
   if (di < HM.L || di > HM.R || ri < 0 || ri >= HM.rows.length) { el.heat.title = ''; return; }
   const SRC = HEATMODE === 2 ? TIER : CROSS, k = HM.rows[ri], row = SRC ? srcRow(SRC, di) : null, v = row ? row[k] : null;
   el.heat.title = (INDNAME.get(CROSS.codes[k]) || '') + ' ' + fmtD(CAL[di]) + ' ' + (v == null ? '—' : v.toFixed(2)); });
+el.heat.addEventListener('click', e => { if (!HM || !CROSS) return;           // 点热力图的行业行 = 选中该行业, 列出它的全部股票
+  const rc = el.heat.getBoundingClientRect(), ri = Math.floor((e.clientY - rc.top) / HM.RH); if (ri < 0 || ri >= HM.rows.length) return;
+  S.indFilter = CROSS.codes[HM.rows[ri]]; S.tab = 'member'; LSORT = { k: 'ret', d: -1 }; syncTabs(); renderLists(); renderHeat(); });
 let DRAG = null;
 el.k.addEventListener('mousedown', e => { DRAG = { x: e.clientX, woff: S.woff }; });
 window.addEventListener('mousemove', e => { if (!DRAG) return; const colW = KG ? KG.colW : 8; S.woff = clamp(DRAG.woff + Math.round((e.clientX - DRAG.x) / colW), 0, S.t); renderChart(); renderTimebar(); renderHeat(); });

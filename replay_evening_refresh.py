@@ -3,8 +3,8 @@
 # 由系统 crontab 在工作日 22:00 与 23:40 各触发一次 (幂等; 成功静默, 异常非0退出触发告警)
 #   ① 行业K线更新后重建 cross.json。ths_kline_daily.py 在 21:30 更新 90 个行业K线, 而 18:50 的日更早于它,
 #      所以 cross.json 每晚都滞后; 它是静态文件, 重建后页面刷新即可, 不需要重启服务
-#   ② 错峰刷新 tushare stock_basic (本 token 1次/小时, 且 18~19 点的额度常被其他任务占用):
-#      每次运行最多发 1 个请求 (先在市L后退市D), 两次触发相隔 100 分钟 → 一晚可把两者都刷新; 随后重建 universe2.json
+#   ② 错峰刷新 tushare stock_basic (本 token 上限 5次/天; 18~19 点的额度常被其他任务占用; 被拒的请求同样占额度):
+#      每次运行最多发 1 个请求 (先在市L后退市D), 两次触发相隔 100 分钟; 名称/上市日另有交易所清单(akshare)兜底, tushare 只用于补退市日。随后重建 universe2.json
 import glob, importlib.util, json, os, sys, time
 B = '/mnt/e/stockSurface'; RP = f'{B}/replay'
 
@@ -38,8 +38,8 @@ def main():
         last = json.load(open(f'{RP}/calendar.json'))['last']
     except Exception:
         _, last = v2b.build_calendar()                 # 日历缺失(18:50 日更失败)时顺手补建
-    n, noname, noind, src = v2b.build_universe2(last)
-    log(f'  universe2.json: {n} 代码 | 无名 {noname} | 无同花顺行业 {noind} | stock_basic {src}')
+    m, info = v2b.build_universe2(last)
+    log(f'  universe2.json: {m} 代码 | 无名 {info["no_name"]} | 无同花顺行业 {info["no_ind"]} | 无上市日 {info["no_list_date"]} | 已停止交易但无退市日 {info["stopped_no_delist_date"]} | 来源 {info}')
     log('  晚间补齐 DONE')
     return 0
 

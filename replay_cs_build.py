@@ -35,6 +35,37 @@ def roll(keys, values, win, fn, minp):
     return r.reset_index(level=0, drop=True).reindex(s.index).values
 
 
+def ew_from_slices(cal):
+    """等权全A日收益(bp): 每个交易日对切片里有数据的代码取 ret 的简单平均。只读切片文件, 与切片同源;
+    也供 replay_cs_build.py --bench-only 单独补算 market.json 的 ew_ret 列 (不必全量重建)"""
+    out = []
+    for d in cal:
+        p = f'{OUT}/{d}.bin'
+        if not os.path.exists(p):
+            out.append(np.nan); continue
+        raw = np.fromfile(p, dtype=np.uint8)
+        n = int(raw[:16].view('<u4')[1])
+        ret = raw[16:16 + 2 * n].view('<i2')
+        v = ret[ret != -32768]
+        out.append(v.mean() if v.size else np.nan)
+    return np.array(out)
+
+
+def write_ew(cal):
+    ew = ew_from_slices(cal)
+    mk = json.load(open(f'{RP}/market.json'))
+    assert mk['dates'] == cal, 'market.json 与日历不一致'
+    mk['cols']['ew_ret'] = [None if x != x else round(float(x) * 0.01, 4) for x in ew]      # 存成 %
+    mk['units']['ew_ret'] = '% 等权全A日收益(库内有数据代码的简单平均, 由切片重算)'
+    tmp = f'{RP}/market.json.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(mk, f, separators=(',', ':'), allow_nan=False)
+    os.replace(tmp, f'{RP}/market.json')
+    ok = ew == ew
+    log(f'  market.json +ew_ret: {int(ok.sum())}/{len(cal)} 日有值, 累计 {float(np.nancumprod(1 + np.where(ok, ew, 0) / 1e4)[-1]):.3f} 倍 (首日 {cal[0]} → {cal[-1]})')
+    return True
+
+
 def main(force):
     cal = json.load(open(f'{RP}/calendar.json'))['dates']; N = len(cal); DI = {d: i for i, d in enumerate(cal)}
     os.makedirs(OUT, exist_ok=True)
@@ -202,6 +233,7 @@ def main(force):
     with open(tmp, 'w') as f: json.dump({'last': cal[-1], 'n_codes': len(codes), 'built': time.strftime('%Y-%m-%d %H:%M:%S')}, f)
     os.replace(tmp, mp)
     log(f'  cs 切片: {nfile} 个交易日 × 最多{len(codes)}代码, 尾={cal[-1]} ({time.time()-t0:.0f}s)')
+    write_ew(cal)                                  # 等权全A基准列: 切片写完后由切片重算, 追加进 market.json
     yr = df.trade_date.values // 10000
     for y in sorted(set(yr[yr >= 2023])):
         m = (yr == y) & main & ~st_inf
@@ -224,6 +256,6 @@ if __name__ == '__main__':
         print(f'cs: {len(cal) - len(miss)}/{len(cal)} 日文件 代码数={len(codes)} | market.json {len(mk["cols"])} 列 '
               f'尾日: 封板={mk["cols"]["sealed"][-1]} 触板={mk["cols"]["touched"][-1]} 涨={mk["cols"]["up"][-1]} 跌={mk["cols"]["dn"][-1]}')
         sys.exit(0 if not miss else 1)
-    ok = main(force='--force' in sys.argv)
+    ok = main(force='--force' in sys.argv) if '--bench-only' not in sys.argv else write_ew(json.load(open(f'{RP}/calendar.json'))['dates'])
     log('  cs DONE' if ok else '  cs FAIL')
     sys.exit(0 if ok else 1)

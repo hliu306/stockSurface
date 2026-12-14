@@ -10,6 +10,7 @@
   const fin = async () => { R.reset(); if (R.state().mode !== 'review') R.setMode('review'); await R.jump(st0.t); await R.setFocus(st0.focus); R.zoom(st0.view);
     await R.ready(); await new Promise(res => setTimeout(res, 500)); await R.ready(); };
   const key = async k => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); await new Promise(res => setTimeout(res, 400)); await R.ready(); };
+  const gap = ms => new Promise(res => setTimeout(res, ms));   // 成功下单后 350ms 内的点击视为连点: 连续下单之间要隔开
   try {
     /* A1 时钟不变量: 50 只样本(已停止交易/晚上市/其他)逐只换焦点 */
     { const codes = R.codes(), m = c => R.meta(c);
@@ -30,7 +31,7 @@
           else if (op < 0.75) R.pan(Math.floor((rnd() - 0.5) * 120));
           else await R.setFocus(codes[Math.floor(rnd() * codes.length)]);
           await R.ready(); const s = R.state();
-          if (!(s.r === s.t - s.woff && s.r >= 0 && s.r <= s.t && s.t <= s.seenMax && s.start <= s.t && s.drawn.focus.maxIdx <= s.r && s.drawn.timebar.maxIdx === s.r && s.drawn.heat.maxIdx <= s.r)) bad++;
+          if (!(s.r === s.t - s.woff && s.r >= 0 && s.r <= s.t && s.t <= s.seenMax && s.start <= s.t && s.drawn.focus.maxIdx <= s.r && s.drawn.timebar.maxIdx === s.r && s.drawn.heat.maxIdx <= s.r && s.drawn.equity.maxIdx <= s.r)) bad++;
           if (s.seenMax < prevSeen) seenBad++; prevSeen = s.seenMax; }
         return { bad, seenBad, moves }; };
       R.reset(); if (R.state().mode !== 'review') R.setMode('review'); await R.jump(2400); await R.ready();
@@ -145,8 +146,67 @@
         pending: a1.orders.filter(o => !o.expired).length, toast1: s1.toast, again, toast2: s2.toast, endT: s3.t, endSeen: s3.seenMax,
         pass: okStart && b.ok && ok && s1.t === NL - 1 && s1.seenMax === NL - 1 && a1.fills.length === 1 && a1.fills[0].d > '20240930' && a1.orders.filter(o => !o.expired).length === 0
                   && again === false && s2.t === NL - 1 && s2.toast.indexOf('已经在最新一日') >= 0 && okBack && s3.t === NL - 1 && s3.seenMax === NL - 1 }; }
+    /* 条件单 / 次日开盘 / 竞价卖出 —— 真实样本: 浦发银行 600000.SH (2024-09-26~10-16, 复权因子恒定), 平安银行 000001.SZ (10-09→10-10 除权), 华侨城A 000069.SZ (09-30 一字板)
+       每个场景: 从某日开始 → 当天下单 → 前进到次一交易日 → 核对成交价 / 方式 / 委托状态 */
+    { const PF = '600000.SH', PA = '000001.SZ', acc = () => JSON.parse(R.state().account), TOL = 0.011;
+      const init = async (d0, code) => { R.reset(); R.startAt(d0); await R.setFocus(code); await R.ready(); document.getElementById('qty').value = '100'; };
+      const fwd = async () => { await gap(420); await R.step(1); await R.ready(); return { s: R.state(), a: acc() }; };
+      const near = (x, y) => Math.abs(x - y) < TOL;
+      await init(20241010, PF); const c1 = R.cond('LOW', 9.40), r1 = await fwd(), b1 = R.bar(PF, r1.s.t);            // ① 低吸 @触发价 (10-11 开 9.611 低 9.286)
+      const rewOk = await R.jump(20241010); await R.ready(); const rew = acc();                                    // ⑬ 回退: 成交撤销, 条件单恢复
+      await gap(420); await R.step(1); await R.ready(); const ref = acc();                                          //     再前进: 条件单重新成交
+      await init(20241015, PF); const c2 = R.cond('LOW', 9.55), r2 = await fwd(), b2 = R.bar(PF, r2.s.t);            // ② 低吸 跳空低开 (10-16 开 9.407)
+      await init(20240927, PF); const c3 = R.cond('BRK', 9.45), r3 = await fwd(), b3 = R.bar(PF, r3.s.t);            // ③ 突破 @触发价 (09-30 开 9.323 高 9.537)
+      await init(20240930, PF); const c4 = R.cond('BRK', 9.60), r4 = await fwd(), b4 = R.bar(PF, r4.s.t);            // ④ 突破 跳空高开 (10-08 开 10.083)
+      await init(20240930, PF); const t5 = await R.trade('BUY'); await gap(420); const c5 = R.cond('TGT', 9.60), r5 = await fwd(), b5 = R.bar(PF, r5.s.t);   // ⑤ 止盈 跳空高开
+      await init(20241008, PA); const t6 = await R.trade('BUY'); await gap(420); const c6 = R.cond('STOP', 11.20), r6 = await fwd(), b6 = R.bar(PA, r6.s.t); // ⑥ 止损 跳空低开 (10-09 开 11.117)
+      await init(20241009, PF); const t7 = await R.trade('BUY'); await gap(420); const c7a = R.cond('STOP', 9.50); await gap(420); const c7b = R.cond('TGT', 9.60), r7 = await fwd(), b7 = R.bar(PF, r7.s.t);   // ⑦ 同一根K线双触发 (10-10 开 9.323 高 9.722 低 9.314)
+      await init(20241009, PA); const c8 = R.cond('LOW', 10.40), r8 = await fwd(), b8 = R.bar(PA, r8.s.t), b8p = R.bar(PA, r8.s.t - 1);   // ⑧ 除权 (adj 0.8802→0.8994): 10-10 最低 10.434 高于 10.40, 按原始价折算后才触发
+      await init(20241009, PF); const n9 = R.nextOpen('BUY'), r9 = await fwd(), b9 = R.bar(PF, r9.s.t);              // ⑨ 次日开盘买 (10-10 开 9.323)
+      await gap(420); const n10 = R.nextOpen('SELL'), r10 = await fwd(), b10 = R.bar(PF, r10.s.t);                    // ⑩ 竞价卖出 (10-11 开 9.611; 10-10 买入, T+1 满足)
+      await init(20240927, '000069.SZ'); const n11 = R.nextOpen('BUY'), r11 = await fwd();                            // ⑪ 一字板: 次日开盘买不成交
+      await init(20241010, PF); document.getElementById('qty').value = '200000'; const c12 = R.cond('LOW', 9.40), r12 = await fwd();   // ⑫ 触发时现金不足 → 作废
+      const F = (r, i) => r.a.fills[i], pending = a => a.orders.filter(o => !o.expired).length, dead = a => a.orders.filter(o => o.expired);
+      rep.orders = {
+        low: { date: r1.s.date, px: F(r1, 0) && F(r1, 0).px, rule: F(r1, 0) && F(r1, 0).rule, bar: b1 },
+        lowGap: { date: r2.s.date, px: F(r2, 0) && F(r2, 0).px, bar: b2 }, brk: { date: r3.s.date, px: F(r3, 0) && F(r3, 0).px, bar: b3 }, brkGap: { date: r4.s.date, px: F(r4, 0) && F(r4, 0).px, bar: b4 },
+        tgtGap: { date: r5.s.date, px: F(r5, 1) && F(r5, 1).px, bar: b5 }, stopGap: { date: r6.s.date, px: F(r6, 1) && F(r6, 1).px, bar: b6 },
+        both: { date: r7.s.date, fills: r7.a.fills.map(f => f.rule + (f.note ? '!' : '')), px: F(r7, 1) && F(r7, 1).px, note: F(r7, 1) && F(r7, 1).note, dead: dead(r7.a).map(o => o.kind + ':' + o.expired), bar: b7 },
+        exDiv: { date: r8.s.date, px: F(r8, 0) && F(r8, 0).px, raw: F(r8, 0) && F(r8, 0).ord.raw, adjBefore: b8p.adj, adjAfter: b8.adj, low: b8.l, bar: b8 },
+        nextOpen: { date: r9.s.date, px: F(r9, 0) && F(r9, 0).px, rule: F(r9, 0) && F(r9, 0).rule }, auction: { date: r10.s.date, px: F(r10, 1) && F(r10, 1).px, rule: F(r10, 1) && F(r10, 1).rule },
+        oneWord: { date: r11.s.date, fills: r11.a.fills.length, why: dead(r11.a).map(o => o.expired)[0] }, noCash: { fills: r12.a.fills.length, why: dead(r12.a).map(o => o.expired)[0] },
+        rewind: { ok: rewOk, fills: rew.fills.length, pending: pending(rew), kind: rew.orders[0] && rew.orders[0].kind, raw: rew.orders[0] && rew.orders[0].raw, refills: ref.fills.length },
+        pass: [c1, c2, c3, c4, c5, c6, c7a, c7b, c8, n9, n10, n11, c12].every(x => x.ok) && t5.ok && t6.ok && t7.ok
+          && r1.s.date === '20241011' && F(r1, 0).rule === '低吸' && near(F(r1, 0).px, 9.40) && b1.o > 9.40 && b1.l <= 9.40
+          && r2.s.date === '20241016' && F(r2, 0).rule === '低吸' && near(F(r2, 0).px, b2.o) && F(r2, 0).px < 9.55 - 0.05
+          && r3.s.date === '20240930' && F(r3, 0).rule === '突破' && near(F(r3, 0).px, 9.45) && b3.o < 9.45 && b3.h >= 9.45
+          && r4.s.date === '20241008' && F(r4, 0).rule === '突破' && near(F(r4, 0).px, b4.o) && F(r4, 0).px > 9.60 + 0.05
+          && r5.s.date === '20241008' && F(r5, 1).rule === '止盈' && F(r5, 1).side === 'SELL' && near(F(r5, 1).px, b5.o) && F(r5, 1).px > 9.60 + 0.05 && r5.a.fills.length === 2
+          && r6.s.date === '20241009' && F(r6, 1).rule === '止损' && F(r6, 1).side === 'SELL' && near(F(r6, 1).px, b6.o) && F(r6, 1).px < 11.20 - 0.05
+          && r7.s.date === '20241010' && F(r7, 1).rule === '止损' && /不利/.test(F(r7, 1).note || '') && r7.a.fills.filter(f => f.rule === '止盈').length === 0 && dead(r7.a).length === 1 && /了结/.test(dead(r7.a)[0].expired)
+          && b7.l <= 9.50 && b7.h >= 9.60 && near(F(r7, 1).px, b7.o)
+          && r8.s.date === '20241010' && F(r8, 0).rule === '低吸' && b8p.adj !== b8.adj && b8.l > 10.40 && near(F(r8, 0).ord.raw, 10.40 / b8p.adj) && near(F(r8, 0).px, b8.o)
+          && r9.s.date === '20241010' && F(r9, 0).rule === '次日开盘' && near(F(r9, 0).px, b9.o)
+          && r10.s.date === '20241011' && F(r10, 1).rule === '竞价卖出' && F(r10, 1).side === 'SELL' && near(F(r10, 1).px, b10.o) && r10.a.fills.length === 2 && pending(r10.a) === 0
+          && r11.s.date === '20240930' && r11.a.fills.length === 0 && pending(r11.a) === 0 && /一字/.test(dead(r11.a)[0].expired)
+          && r12.a.fills.length === 0 && /现金不足/.test(dead(r12.a)[0].expired)
+          && rewOk && rew.fills.length === 0 && pending(rew) === 1 && rew.orders[0].kind === 'LOW' && near(rew.orders[0].raw, 9.40 / b1.adj) && ref.fills.length === 1 }; }
+    /* 净值 vs 等权全A基准: 模拟起点前一日 = 1.00; 策略 = 现金 + 持仓×收盘; 基准 = market.json 的 ew_ret 累乘; 只画到窗口右缘 */
+    { R.reset(); R.startAt(20240926); await R.setFocus('600000.SH'); await R.ready(); document.getElementById('qty').value = '100';
+      R.pan(1); await R.ready(); await gap(80); const E0 = R.equity(); R.pan(-1); await R.ready(); await gap(80); const t0 = R.state().t, E1 = R.equity();     // 窗口右缘在起点之前: 不画; 起点当日: 策略 = 1, 基准 = 1 + 当日等权收益 (平移不等待渲染, 稍等再读)
+      await R.trade('BUY'); await gap(420); await R.step(1); await R.ready(); await R.step(1); await R.ready();     // → 2024-09-30
+      const s = R.state(), E = R.equity(), b1 = R.bar('600000.SH', s.t), b27 = R.bar('600000.SH', s.t - 1), buyPx = JSON.parse(s.account).fills[0].px;
+      let eb = 1; for (let k = E.start; k <= s.t; k++) eb *= 1 + (R.mk('ew_ret', k) || 0) / 100;
+      R.pan(1); await R.ready(); await gap(80); const sp = R.state(), Ep = R.equity();
+      rep.equity = { flatBeforeStart: E0.last, start: E.start, t: s.t, maxIdx: E.maxIdx, n: E.eq.length, eq: E.eq.map(x => Math.round(x * 100) / 100), bench: E.bench.map(x => Math.round(x * 1e6) / 1e6), strat: E.last.strat, benchLast: E.last.bench, rel: E.last.rel, expBench: eb,
+        panned: { r: sp.r, maxIdx: sp.drawn.equity.maxIdx, strat: Ep.last.strat, points: sp.drawn.equity.points },
+        pass: E0.last === null && Math.abs(E1.last.strat - 1) < 1e-12 && Math.abs(E1.last.bench - (1 + (R.mk('ew_ret', t0) || 0) / 100)) < 1e-12 && E.maxIdx === s.r && E.eq.length === E.D + 1 && E.eq[0] === 1000000 && t0 === E.start
+                  && Math.abs(E.eq[1] - 1000000) < 1e-6 && Math.abs(E.eq[2] - (1e6 - buyPx * 100 + 100 * b27.c)) < 1e-6 && Math.abs(E.eq[3] - (1e6 - buyPx * 100 + 100 * b1.c)) < 1e-6
+                  && Math.abs(E.last.strat - E.eq[3] / 1e6) < 1e-12 && Math.abs(E.bench[1] - (1 + (R.mk('ew_ret', E.start) || 0) / 100)) < 1e-12
+                  && Math.abs(E.last.bench - eb) < 1e-12 && Math.abs(E.last.rel - (E.last.strat / eb - 1)) < 1e-12
+                  && sp.r === s.t - 1 && sp.drawn.equity.maxIdx === sp.r && Math.abs(Ep.last.strat - E.eq[2] / 1e6) < 1e-12 && sp.drawn.equity.points >= 1 }; }
   } catch (e) { rep.error = String(e && e.stack || e); }
   await fin();
-  rep.cleanup = R.state().account; rep.allPass = !rep.error && ['A1', 'A2', 'A3', 'A4', 'engine', 'open', 'panels', 'controls', 'latest'].every(k => rep[k] && rep[k].pass);
+  rep.cleanup = R.state().account; rep.allPass = !rep.error && ['A1', 'A2', 'A3', 'A4', 'engine', 'open', 'panels', 'controls', 'latest', 'orders', 'equity'].every(k => rep[k] && rep[k].pass);
   return JSON.stringify(rep);
 })()

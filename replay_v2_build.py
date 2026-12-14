@@ -11,6 +11,7 @@ OHLC = f'{RP}/ohlc_full.parquet'
 CROSS = f'{RP}/cross.json'
 SBD  = RP                                       # stock_basic 缓存: replay/stock_basic_{L|D}.parquet
 TKF  = '/home/hongbo/tk.csv'
+NO_TS = os.environ.get('REPLAY_NO_TUSHARE') == '1'   # 为真则完全不发 tushare 请求 (见 load_stock_basic); 命令行 --no-tushare 等效
 
 
 def _atomic_json(path, obj):
@@ -40,7 +41,10 @@ def build_calendar():
 
 def load_stock_basic(max_age_days=7):
     """tushare stock_basic: 在市(L)与退市(D)分别缓存在 replay/stock_basic_{L|D}.parquet, 各自 7 天刷新。
-       本 token 实测限 1 次/小时 → 每次构建最多发 1 个请求 (先 L 后 D), D 的刷新顺延到下一次日更; 接口失败回退旧缓存"""
+       本 token 实测上限 5 次/天 (2026-12-14 超限后的回包; 被拒的请求同样占额度) → 每次构建最多发 1 个请求 (先 L 后 D),
+       D 的刷新顺延到下一次; 接口失败回退旧缓存。不要手工试调: 一次手工重试就等于吃掉全天的 1/5 额度。
+       --no-tushare: 完全不发请求 (额度耗尽时手工补建用), 退市日留待次日定时任务"""
+    if NO_TS: return pd.DataFrame(), 'skipped'
     frames, did_call, src = [], False, []
     for st in ('L', 'D'):
         p = f'{RP}/stock_basic_{st}.parquet'
@@ -74,30 +78,111 @@ def load_stock_basic(max_age_days=7):
     return df, ','.join(src)
 
 
+def load_exchange_lists(max_age_days=7):
+    """兜底来源: 沪/深/北交易所证券清单 (akshare, 不占 tushare 额度, 合计约 1 分钟) → 简称 + 上市日期。
+       只含现市证券 (没有退市日); 退市证券的名称沿用同花顺快照, 退市日仍只能靠 tushare。
+       缓存 replay/exchange_lists.parquet, 7 天刷新; 某个市场失败时保留该市场的旧缓存"""
+    p = f'{RP}/exchange_lists.parquet'
+    old = pd.read_parquet(p) if os.path.exists(p) else pd.DataFrame(columns=['ts_code', 'name', 'list_date', 'mkt'])
+    if os.path.exists(p) and time.time() - os.path.getmtime(p) < max_age_days * 86400:
+        return old, 'cache'
+    import akshare as ak
+    parts = []
+    for mkt, fn in (('SH', lambda: pd.concat([ak.stock_info_sh_name_code(symbol='主板A股'), ak.stock_info_sh_name_code(symbol='科创板')])),
+                    ('SZ', lambda: ak.stock_info_sz_name_code(symbol='A股列表')),
+                    ('BJ', lambda: ak.stock_info_bj_name_code())):
+        try:
+            df = fn()
+            if mkt == 'SH':   df = pd.DataFrame({'code': df['证券代码'], 'name': df['证券简称'], 'ld': df['上市日期']})
+            elif mkt == 'SZ': df = pd.DataFrame({'code': df['A股代码'], 'name': df['A股简称'], 'ld': df['A股上市日期']})
+            else:             df = pd.DataFrame({'code': df['证券代码'], 'name': df['证券简称'], 'ld': df['上市日期']})
+            df['ts_code'] = df['code'].astype(str).str.zfill(6) + '.' + mkt
+            df['name'] = df['name'].astype(str).str.replace(r'\s+', '', regex=True).str.replace('Ａ', 'A').str.replace('Ｂ', 'B')
+            df['list_date'] = pd.to_numeric(pd.to_datetime(df['ld'], errors='coerce').dt.strftime('%Y%m%d'), errors='coerce'); df['mkt'] = mkt
+            parts.append(df[['ts_code', 'name', 'list_date', 'mkt']]); print(f'  交易所清单[{mkt}] {len(df)} 行')
+        except Exception as e:
+            print(f'  交易所清单[{mkt}] 失败: {str(e)[:80]}')
+            if len(old): parts.append(old[old.mkt == mkt])
+    if not parts:
+        return old, 'fail'
+    new = pd.concat(parts, ignore_index=True)
+    new.to_parquet(p + '.tmp'); os.replace(p + '.tmp', p)
+    return new, 'api'
+
+
+def load_exchange_delist(max_age_days=7):
+    """兜底来源: 沪/深交易所"终止上市公司列表" (akshare, 约 2 秒) → 已退市证券的 简称 / 上市日 / 终止上市日
+       (沪市接口只有"暂停上市日期", 以它近似终止上市日; 只取 6 开头的 A 股)。缓存 replay/exchange_delist.parquet, 7 天刷新"""
+    p = f'{RP}/exchange_delist.parquet'
+    old = pd.read_parquet(p) if os.path.exists(p) else pd.DataFrame(columns=['ts_code', 'name', 'list_date', 'delist_date', 'mkt'])
+    if os.path.exists(p) and time.time() - os.path.getmtime(p) < max_age_days * 86400:
+        return old, 'cache'
+    import akshare as ak
+    parts = []
+    try:
+        sz = ak.stock_info_sz_delist()
+        parts.append(pd.DataFrame({'ts_code': sz['证券代码'].astype(str).str.zfill(6) + '.SZ', 'name': sz['证券简称'], 'list_date': sz['上市日期'], 'delist_date': sz['终止上市日期'], 'mkt': 'SZ'}))
+        print(f'  交易所退市清单[SZ] {len(sz)} 行')
+    except Exception as e:
+        print(f'  交易所退市清单[SZ] 失败: {str(e)[:80]}')
+    try:
+        sh = ak.stock_info_sh_delist(symbol='全部')
+        sh = sh[sh['公司代码'].astype(str).str.startswith('6')]
+        parts.append(pd.DataFrame({'ts_code': sh['公司代码'].astype(str).str.zfill(6) + '.SH', 'name': sh['公司简称'], 'list_date': sh['上市日期'], 'delist_date': sh['暂停上市日期'], 'mkt': 'SH'}))
+        print(f'  交易所退市清单[SH] {len(sh)} 行 (A股)')
+    except Exception as e:
+        print(f'  交易所退市清单[SH] 失败: {str(e)[:80]}')
+    if not parts:
+        return old, 'fail'
+    new = pd.concat(parts, ignore_index=True)
+    for c in ('list_date', 'delist_date'):
+        new[c] = pd.to_numeric(pd.to_datetime(new[c], errors='coerce').dt.strftime('%Y%m%d'), errors='coerce')
+    new['name'] = new['name'].astype(str).str.replace(r'\s+', '', regex=True)
+    new = new[['ts_code', 'name', 'list_date', 'delist_date', 'mkt']]
+    new.to_parquet(p + '.tmp'); os.replace(p + '.tmp', p)
+    return new, 'api'
+
+
 def build_universe2(cal_last):
     """证券主表 items: [ts_code, 名称, 同花顺行业(名,可空), 首根K线日, 末根K线日, 上市日, 退市日, tushare行业(仅无同花顺行业时填)]
-       名称/行业为现行值 (已知局限: 历史名称不可得); 上市/退市日来自 tushare stock_basic (缺失为0)"""
+       名称/行业为现行值 (已知局限: 历史名称不可得)。
+       取值顺序 —— 名称: 同花顺快照 → tushare → 交易所现市清单 → 交易所终止上市清单;
+                  上市日: tushare → 交易所现市清单 → 交易所终止上市清单; 退市日: tushare → 交易所终止上市清单 (沪市为暂停上市日近似)。
+       tushare stock_basic 上限 5 次/天, 交易所清单 (akshare) 是不占额度的兜底"""
     d = pd.read_parquet(OHLC, columns=['ts_code', 'trade_date'])
     g = d.groupby('ts_code').trade_date.agg(['min', 'max']).sort_index()
     del d
     uni = json.load(open(f'{RP}/universe.json'))
     sb, src = load_stock_basic()
     sbx = {r.get('ts_code'): r for r in sb.to_dict('records')} if len(sb) else {}
-    items = []
+    ex, exsrc = load_exchange_lists(); dl, dlsrc = load_exchange_delist()
+    exx = {r['ts_code']: r for r in ex.to_dict('records')} if len(ex) else {}
+    dlx = {r['ts_code']: r for r in dl.to_dict('records')} if len(dl) else {}
+    ok = lambda v: v is not None and v == v and v != 0 and v != ''
+    first = lambda *vs: next((v for v in vs if ok(v)), None)
+    items, cnt = [], dict(name_ex=0, name_dl=0, ld_ex=0, ld_dl=0, dd_dl=0)
     for ts, r in g.iterrows():
-        u = uni.get(ts) or {}
-        s = sbx.get(ts) or {}
-        ld = s.get('list_date'); dd = s.get('delist_date')
+        u = uni.get(ts) or {}; s = sbx.get(ts) or {}; e = exx.get(ts) or {}; q = dlx.get(ts) or {}
+        ld = first(s.get('list_date'))
+        if ld is None: ld = first(e.get('list_date')); cnt['ld_ex'] += ld is not None
+        if ld is None: ld = first(q.get('list_date')); cnt['ld_dl'] += ld is not None
+        dd = first(s.get('delist_date'))
+        if dd is None: dd = first(q.get('delist_date')); cnt['dd_dl'] += dd is not None
+        name = u.get('name') or s.get('name') or ''
+        if not name and e.get('name'): name = e['name']; cnt['name_ex'] += 1
+        if not name and q.get('name'): name = q['name']; cnt['name_dl'] += 1
         ind = u.get('ind', '')
-        items.append([ts, u.get('name') or s.get('name') or '', ind, int(r['min']), int(r['max']),
-                      int(ld) if ld == ld and ld is not None else 0, int(dd) if dd == dd and dd is not None else 0,
-                      '' if ind else (s.get('industry') or '')])
-    _atomic_json(f'{RP}/universe2.json', {'generated_from': 'ohlc_full+stock_basic', 'stock_basic': src, 'cal_last': str(cal_last),
-                                           'n': len(items), 'items': items})
-    return len(items), sum(1 for it in items if it[1] == ''), sum(1 for it in items if it[2] == ''), src
+        items.append([ts, name, ind, int(r['min']), int(r['max']), int(ld or 0), int(dd or 0), '' if ind else (s.get('industry') or '')])
+    info = {'tushare': src, 'exchange_lists': exsrc, 'exchange_delist': dlsrc, **cnt,
+            'n': len(items), 'no_name': sum(1 for it in items if it[1] == ''), 'no_ind': sum(1 for it in items if it[2] == ''),
+            'no_list_date': sum(1 for it in items if it[5] == 0), 'stopped_no_delist_date': sum(1 for it in items if it[4] < int(cal_last) and it[6] == 0)}
+    _atomic_json(f'{RP}/universe2.json', {'generated_from': 'ohlc_full+同花顺快照+tushare stock_basic+交易所清单(现市/终止上市)', 'info': info,
+                                           'cal_last': str(cal_last), 'n': len(items), 'items': items})
+    return len(items), info
 
 
 if __name__ == '__main__':
+    NO_TS = NO_TS or '--no-tushare' in sys.argv
     if '--check' in sys.argv:
         c = json.load(open(f'{RP}/calendar.json')); u = json.load(open(f'{RP}/universe2.json'))
         ds = c['dates']
@@ -107,6 +192,6 @@ if __name__ == '__main__':
         print(f'calendar {c["n"]}日 {c["first"]}~{c["last"]} | universe2 {u["n"]}个代码')
         sys.exit(0)
     n, last = build_calendar()
-    m, noname, noind, src = build_universe2(last)
+    m, info = build_universe2(last)
     print(f'  calendar.json: {n}交易日 尾={last}')
-    print(f'  universe2.json: {m}个代码 (无名{noname} 无同花顺行业{noind} stock_basic来源={src}) 尾={last}')
+    print(f'  universe2.json: {m}个代码 (无名{info["no_name"]} 无同花顺行业{info["no_ind"]} 无上市日{info["no_list_date"]} 已停止交易但无退市日{info["stopped_no_delist_date"]}) 来源: {info}')

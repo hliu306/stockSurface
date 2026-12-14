@@ -25,8 +25,9 @@ button.acc{border-color:var(--acc);color:var(--acc)}
 #toast.show{opacity:1} #toast.warn{border-color:var(--up)}
 #col{flex:1;display:flex;flex-direction:column;min-height:0}
 #main{flex:1.35;display:flex;min-height:180px}
-#kwrap{flex:1;position:relative;min-width:0}
-#k{position:absolute;inset:0;width:100%;height:100%;display:block}
+#kwrap{flex:1;display:flex;flex-direction:column;min-width:0}
+#karea{flex:1;position:relative;min-height:0} #k{position:absolute;inset:0;width:100%;height:100%;display:block}
+#eqwrap{height:132px;flex:none;border-top:1px solid var(--line)} #eqc{display:block;width:100%;height:100%}
 #tb{display:block;width:100%;height:64px}
 #side{width:318px;overflow:auto;background:var(--panel);border-left:1px solid var(--line);padding:8px}
 #side h4{margin:8px 0 4px;font-size:12px;color:var(--dim);font-weight:600}
@@ -38,7 +39,7 @@ button.acc{border-color:var(--acc);color:var(--acc)}
 #sugg div{padding:3px 8px;cursor:pointer;white-space:nowrap} #sugg div:hover{background:#21262d}
 .small{font-size:12px;color:var(--dim)} .mono{font-variant-numeric:tabular-nums}
 .up{color:var(--up)} .dn{color:var(--dn)} .warn{color:var(--acc)}
-#mkrow{height:238px;display:flex;border-top:1px solid var(--line);min-height:0}
+#mkrow{height:206px;display:flex;border-top:1px solid var(--line);min-height:0}
 #heatwrap{flex:1.35;display:flex;flex-direction:column;min-width:0;background:var(--panel)}
 #heathead{display:flex;align-items:center;padding:3px 8px;color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden}
 #heattitle{flex:1;overflow:hidden;text-overflow:ellipsis}
@@ -73,7 +74,7 @@ button.acc{border-color:var(--acc);color:var(--acc)}
   <div id="readout" class="mono"></div>
   <div id="col">
   <div id="main">
-    <div id="kwrap"><canvas id="k"></canvas></div>
+    <div id="kwrap"><div id="karea"><canvas id="k"></canvas></div><div id="eqwrap"><canvas id="eqc"></canvas></div></div>
     <div id="side">
       <div>现金 <b id="cash" class="mono"></b>　市值 <b id="mv" class="mono"></b>　总资产 <b id="eq" class="mono"></b></div>
       <div class="small">累计盈亏 <b id="pnl" class="mono"></b>　<span id="pnlpc" class="mono"></span></div>
@@ -82,9 +83,15 @@ button.acc{border-color:var(--acc);color:var(--acc)}
         <button id="obuy" title="按当前日的开盘价买入（O 键）。开盘即封死涨停则买不进">开盘买</button><button id="buy" title="按当前日的收盘价买入（B 键）">尾盘买</button><button id="osell" title="按当前日的开盘价卖出（M 键）。当日买入的股票次日才能卖">开盘卖</button><button id="sell" title="按当前日的收盘价卖出（S 键）">尾盘卖</button><button id="board" class="acc" title="从次日起，触及涨停按涨停价买入；一字板不成交">打板买</button>
         <div class="small" id="tradenote"></div>
       </div>
+      <div style="margin-top:6px">
+        <select id="ckind" title="条件单类型"><option value="LOW">低吸买 ≤</option><option value="BRK">突破买 ≥</option><option value="STOP">止损卖 ≤</option><option value="TGT">止盈卖 ≥</option></select>
+        价格 <input id="cpx" size="7" class="mono" title="触发价（默认填当前收盘价，可改）">
+        <button id="cond" class="acc" title="次日起逐日评估：触及触发价即成交；开盘已越过触发价时按开盘价成交；止损与止盈在同一根K线都触发时先止损并标记">挂条件单</button>
+        <button id="nbuy" title="次一交易日按开盘价买入；开盘一字涨停则不成交">次日开盘买</button><button id="nsell" title="次一交易日集合竞价按开盘价卖出（竞价卖出）；开盘一字跌停则不成交。当日买入的股票次日可卖">竞价卖出</button>
+      </div>
       <h4>持仓（点行切换焦点）</h4><table id="pos"><thead><tr><th>代码</th><th>持仓</th><th>可卖</th><th>成本</th><th>现价</th><th>盈亏</th></tr></thead><tbody></tbody></table>
-      <h4>打板单（T+1 起有效，一字板不成交）</h4><table id="ods"><thead><tr><th>代码</th><th>数量</th><th>下单日</th><th></th></tr></thead><tbody></tbody></table>
-      <h4>最近成交</h4><table id="fl"><thead><tr><th>日期</th><th>代码</th><th></th><th>价格</th><th>数量</th></tr></thead><tbody></tbody></table>
+      <h4>委托（打板 · 条件单长期有效 · 次日开盘只限次一交易日；触发价为原始价）</h4><table id="ods"><thead><tr><th>代码</th><th>类型</th><th>数量</th><th>触发价</th><th>下单日</th><th></th></tr></thead><tbody></tbody></table>
+      <h4>最近成交（方式：收=尾盘 开=开盘价 板=打板 低/突/止/盈=条件单 次=次日开盘 竞=竞价卖出；!=同K线双触发）</h4><table id="fl"><thead><tr><th>日期</th><th>代码</th><th></th><th>方式</th><th>价格</th><th>数量</th></tr></thead><tbody></tbody></table>
     </div>
   </div>
   <div id="mkrow">
@@ -117,6 +124,7 @@ const U2 = new Map();                       // code -> {name, ind, first, last, 
 const INIT_CASH = 1000000;
 const S = { t: 0, mode: 'sim', focus: '000001.SZ', view: 120, woff: 0, start: 0, seenMax: -1, tab: 'up', indFilter: '' };   // start = 这段模拟的起点; seenMax = 已播放到的最远日, 其后是锁死的未来
 let NEW_SCENE = false;
+let CPX_DIRTY = false;                           // 触发价输入框是否被手动改过 (改过之后不再自动填当前收盘价, 换焦点时重置)
 const ACC = { cash: INIT_CASH, fills: [], orders: [] };
 const FAILT = new Map();                      // 个股序列加载失败的时间: 30秒内不重试, 之后自动重试
 const SER = new Map(), LOADING = new Map(), SLICE = new Map();
@@ -124,10 +132,10 @@ let CS_CODES = [], CS_IDX = new Map(), MK = null;
 let KG = null, TB = null, NOTICE = '', ENGINE_DAYS = 0, DIRTY = false;
 let HEATMODE = 0, CROSS = null, TIER = null, HM = null;          // 行业热力: 0 日涨跌幅 1 20日动量 2 板块评分
 const INDNAME = new Map(), NAME2IND = new Map(), IND_OF = new Map(), IND_POS = new Map();   // 行业代码→名, 名→代码, 个股→行业代码, 行业代码→列号
-const DRAWN = { focus: { maxIdx: -1, bars: 0 }, timebar: { maxIdx: -1 }, heat: { maxIdx: -1 } };
+const DRAWN = { focus: { maxIdx: -1, bars: 0 }, timebar: { maxIdx: -1 }, heat: { maxIdx: -1 }, equity: { maxIdx: -1, points: 0 } };
 const UP = '#f04a4a', DN = '#22c55e', ACC_ = '#f5b342', DIM = '#9aa7b4';
 const el = {}; ['date','mode','first','play','speed','lock','go','start','jump','view','viewn','q','sugg','readout','k','tb','cash','mv','eq','qty','buy','sell','board',
-                'tradenote','pos','ods','fl','side','kwrap','heat','heatscroll','heathead','heattitle','heatmode','lt','lhead','tabs','mkrow','toast','pnl','pnlpc','obuy','osell','playto','latest'].forEach(id => { el[id] = document.getElementById(id); });
+                'tradenote','pos','ods','fl','side','kwrap','heat','heatscroll','heathead','heattitle','heatmode','lt','lhead','tabs','mkrow','toast','pnl','pnlpc','obuy','osell','playto','latest','ckind','cpx','cond','nbuy','nsell','eqc'].forEach(id => { el[id] = document.getElementById(id); });
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const r = () => S.t - S.woff;
@@ -200,8 +208,9 @@ function positions() {
   return [...m.values()].filter(p => p.qty > 0);
 }
 function sellableQty(p, t) { let q = 0; for (const lot of p.lots) if (lot.k < t) q += lot.q; return q; }   // T+1
-function addFill(code, name, side, px, q, k, rule, placedIdx) {
-  const f = { code, name, side, px, q, k, d: CAL[k], rule }; if (placedIdx != null) f.placedIdx = placedIdx;   // 打板成交记住下单日, 回退时据此恢复委托
+function addFill(code, name, side, px, q, k, rule, placedIdx, ord) {
+  const f = { code, name, side, px, q, k, d: CAL[k], rule }; if (placedIdx != null) f.placedIdx = placedIdx;   // 由委托产生的成交记住下单日与委托内容, 回退时据此恢复委托
+  if (ord) { f.ord = Object.assign({}, ord); delete f.ord.id; }
   if (side === 'BUY') ACC.cash -= px * q; else ACC.cash += px * q;
   ACC.fills.push(f); return f;
 }
@@ -250,31 +259,96 @@ function placeBoard() {
   if (S.mode !== 'sim') { setMode('sim'); toast('已切换到模拟模式'); }
   const q = parseInt(el.qty.value, 10) || 0; if (q <= 0 || q % 100) return fail('数量须为 100 的整数倍');
   const fb = focusBarAt(S.t); if (!fb || !fb.hasBar) return fail('该标的在当前日期无交易');
-  if (ACC.orders.some(o => !o.expired && o.code === S.focus && o.q === q)) return fail('已有一张同样的打板单在等待成交');
-  ACC.orders.push({ id: Date.now() + Math.random(), type: 'BOARD', code: S.focus, name: (U2.get(S.focus) || { name: '' }).name, q, placedIdx: S.t, placed: CAL[S.t] });
+  if (ACC.orders.some(o => !o.expired && o.type === 'BOARD' && o.code === S.focus && o.q === q)) return fail('已有一张同样的打板单在等待成交');
+  ACC.orders.push({ id: Date.now() + Math.random(), type: 'BOARD', side: 'BUY', code: S.focus, name: (U2.get(S.focus) || { name: '' }).name, q, placedIdx: S.t, placed: CAL[S.t] });
   toast('已挂打板单：' + S.focus + ' ' + q + ' 股（次日起触及涨停即按涨停价买入，一字板不成交）');
   LAST_TRADE = Date.now(); afterAccountChange(); return { ok: true };
 }
+/* ── 条件单 / 次日开盘 (竞价卖出) ──────────────────────────────────────── */
+const COND = { LOW: { name: '低吸', side: 'BUY' }, BRK: { name: '突破', side: 'BUY' }, STOP: { name: '止损', side: 'SELL' }, TGT: { name: '止盈', side: 'SELL' } };
+const RULE = { '收盘价': '收', '开盘价': '开', '打板': '板', '低吸': '低', '突破': '突', '止损': '止', '止盈': '盈', '次日开盘': '次', '竞价卖出': '竞' };   // 图上标记用的单字
+function orderFail(why) { if (!why) return { ok: false, why: '' }; el.tradenote.textContent = why; toast(why, true); return { ok: false, why }; }
+function orderPrep() {                            // 挂委托前的公共检查: 防连点 / 切到模拟 / 数量 / 当日有K线。失败时返回 {why}
+  if (Date.now() - LAST_TRADE < 350) return { why: '' };
+  if (S.mode !== 'sim') { setMode('sim'); toast('已切换到模拟模式'); }
+  const q = parseInt(el.qty.value, 10) || 0; if (q <= 0 || q % 100) return { why: '数量须为 100 的整数倍' };
+  const fb = focusBarAt(S.t); if (!fb || !fb.hasBar) return { why: '该标的在当前日期无交易' };
+  return { q, fb };
+}
+function pushOrder(o, msg) { o.id = Date.now() + Math.random(); o.code = S.focus; o.name = (U2.get(S.focus) || { name: '' }).name; o.placedIdx = S.t; o.placed = CAL[S.t];
+  ACC.orders.push(o); toast(msg); LAST_TRADE = Date.now(); afterAccountChange(); return { ok: true }; }
+function condOrder(kind, px) {                    // 条件单: 次日起逐日评估, 长期有效。触发价按"原始价"保存 (raw = 输入价 / 当日复权因子), 除权后仍对应同一个真实价位
+  const c = COND[kind]; if (!c) return orderFail('未知条件单类型');
+  const p = orderPrep(); if (p.why) return orderFail(p.why);
+  px = +px; if (!(px > 0)) return orderFail('请填写触发价');
+  if (c.side === 'SELL') { const pos = positions().filter(x => x.code === S.focus)[0]; if (!pos) return orderFail('没有该股票的持仓'); if (p.q > pos.qty) return orderFail('持仓只有 ' + pos.qty + ' 股'); }
+  const adj = p.fb.s.adj[p.fb.i];
+  return pushOrder({ type: 'COND', kind, side: c.side, q: p.q, px, raw: px / adj, adjP: adj },
+    '已挂' + c.name + '条件单：' + S.focus + ' ' + p.q + ' 股 @ ' + px.toFixed(2) + '（次日起生效；开盘已越过触发价时按开盘价成交）');
+}
+function nextOpen(side) {                         // 次日开盘买 / 竞价卖出: 只在次一交易日的开盘成交
+  const p = orderPrep(); if (p.why) return orderFail(p.why);
+  if (side === 'SELL') { const pos = positions().filter(x => x.code === S.focus)[0]; if (!pos) return orderFail('没有该股票的持仓'); if (p.q > pos.qty) return orderFail('持仓只有 ' + pos.qty + ' 股'); }
+  return pushOrder({ type: 'NEXTOPEN', side, q: p.q }, (side === 'BUY' ? '已挂次日开盘买：' : '已挂竞价卖出：') + S.focus + ' ' + p.q + ' 股（次一交易日按开盘价成交；开盘一字涨停/跌停则不成交）');
+}
+function sellableFor(o, k) {                      // 卖出类委托在 k 日能否足额卖出。已无持仓/持仓不足 → 作废; 当日买入部分未到 T+1 → 顺延
+  const p = positions().filter(x => x.code === o.code)[0];
+  if (!p) { o.expired = '已无持仓'; return false; }
+  if (p.qty < o.q) { o.expired = '持仓不足（只剩 ' + p.qty + ' 股）'; return false; }
+  return sellableQty(p, k) >= o.q;
+}
+function fillFromOrder(o, k, pxA, a, rule) {      // 成交价吸附到原始价的 0.01 元档, 再换回复权口径; 委托从队列移除
+  const px = Math.round(pxA / a * 100) / 100 * a, f = addFill(o.code, o.name, o.side, px, o.q, k, rule, o.placedIdx, o);
+  ACC.orders.splice(ACC.orders.indexOf(o), 1); return f;
+}
+async function evalOrder(o, k) {                  // 委托 o 在第 k 个交易日的评估 (与焦点无关)
+  const s = await loadSeries(o.code); if (!s) return;
+  const fl = await flagsOf(k, o.code), i = atOrBefore(s, k), a = i >= 0 ? s.adj[i] : 1;
+  if (i < 1 || s.pos[i] !== k) { if (o.type === 'NEXTOPEN') o.expired = '当日停牌，未成交'; return; }   // 当日无K线: 顺延 (次日开盘类作废)
+  if (o.type === 'NEXTOPEN') {                    // 次日开盘 / 竞价卖出: 开盘价成交; 开盘即封死在涨/跌停上则不成交
+    if (o.side === 'BUY') { if (fl && (fl.flags & 4)) { o.expired = '开盘一字涨停，买不进'; return; }
+      if (s.o[i] * o.q > ACC.cash) { o.expired = '现金不足'; return; }
+      fillFromOrder(o, k, s.o[i], a, '次日开盘'); }
+    else { if (!sellableFor(o, k)) return;
+      if (fl && (fl.flags & 32)) { o.expired = '开盘一字跌停，卖不出'; return; }
+      fillFromOrder(o, k, s.o[i], a, '竞价卖出'); }
+    return;
+  }
+  if (o.type === 'BOARD') {                       // 打板单: 触及涨停(非一字)按涨停价成交; 20 个交易日未成交过期
+    if (k - o.placedIdx > 20) { o.expired = '20 个交易日未成交（未触板或一字板），已过期'; return; }
+    if (!fl || (fl.flags & 64)) return;           // 无数据 / 无涨跌幅限制日: 顺延
+    if (fl.flags & 4) return;                     // 一字板: 买不进, 顺延
+    if (fl.flags & 1) fillFromOrder(o, k, rhu((s.c[i - 1] / a) * (1 + (fl.brk || 10) / 100)) * a, a, '打板');
+    return;
+  }
+  /* 条件单 */
+  const trig = o.raw * a, op = s.o[i], hi = s.h[i], lo = s.l[i];
+  if (o.side === 'BUY') {
+    if (fl && (fl.flags & 4)) return;             // 一字涨停: 买不进, 顺延
+    if (!(o.kind === 'LOW' ? lo <= trig + 1e-6 : hi >= trig - 1e-6)) return;
+    const px = o.kind === 'LOW' ? Math.min(op, trig) : Math.max(op, trig);       // 跳空: 开盘已越过触发价 → 按开盘价
+    if (px * o.q > ACC.cash) { o.expired = '触发时现金不足'; return; }
+    fillFromOrder(o, k, px, a, COND[o.kind].name); return;
+  }
+  if (!sellableFor(o, k)) return;
+  if (!(o.kind === 'STOP' ? lo <= trig + 1e-6 : hi >= trig - 1e-6)) return;
+  const both = o.kind === 'STOP' && ACC.orders.some(t => t !== o && !t.expired && t.type === 'COND' && t.kind === 'TGT' && t.code === o.code && t.raw * a <= hi + 1e-6);
+  const px = o.kind === 'STOP' ? Math.min(op, trig) : Math.max(op, trig);
+  const f = fillFromOrder(o, k, px, a, COND[o.kind].name);
+  if (f && both) f.note = '同一根K线止盈价也触发，按不利顺序先止损';
+  if (f && !positions().some(p => p.code === o.code)) for (const t of ACC.orders)     // 持仓已了结: 该股其余的卖出条件单作废
+    if (!t.expired && t.type === 'COND' && t.side === 'SELL' && t.code === o.code) t.expired = '持仓已了结';
+}
 const engine = {
-  /* 进入第 k 个交易日: 逐个评估未成交的打板单 (与焦点无关) */
+  /* 进入第 k 个交易日: 未成交委托逐个评估 (与焦点无关)。
+     同日多单按"不利顺序": 次日开盘类最先(开盘就成交) → 打板 → 条件单 (买入先贵后便宜, 卖出先低后高: 止损先于止盈) */
   async onDay(k) {
     ENGINE_DAYS++;
     if (k <= 0 || !ACC.orders.length) return;
-    for (const o of ACC.orders.slice()) {
-      if (k <= o.placedIdx) continue;
-      if (k - o.placedIdx > 20) { o.expired = CAL[k]; continue; }                      // 20个交易日未成交 → 过期
-      const fl = await flagsOf(k, o.code);
-      if (!fl || (fl.flags & 64)) continue;                                              // 无数据 / 无涨跌幅限制日: 顺延
-      const s = await loadSeries(o.code); if (!s) continue;
-      const i = atOrBefore(s, k); if (i < 1 || s.pos[i] !== k) continue;                // 当日停牌: 顺延
-      if (fl.flags & 4) continue;                                                        // 一字板: 买不进, 顺延
-      if (fl.flags & 1) {                                                                // 触及涨停且非一字: 按涨停价成交
-        const ref = s.c[i - 1] / s.adj[i];                                               // 参考价 = 前收 / 当日累计因子 (原始口径×adj[i])
-        const px = rhu(ref * (1 + (fl.brk || 10) / 100)) * s.adj[i];
-        addFill(o.code, o.name, 'BUY', Math.round(px * 1000) / 1000, o.q, k, '打板', o.placedIdx);
-        ACC.orders.splice(ACC.orders.indexOf(o), 1);
-      }
-    }
+    const pend = ACC.orders.filter(o => !o.expired && k > o.placedIdx); if (!pend.length) return;
+    const rank = o => o.type === 'NEXTOPEN' ? 0 : o.type === 'BOARD' ? 1 : 2;
+    pend.sort((a, b) => rank(a) - rank(b) || (a.side === 'BUY' ? (b.raw || 0) - (a.raw || 0) : (a.raw || 0) - (b.raw || 0)));
+    for (const o of pend) { if (o.expired || ACC.orders.indexOf(o) < 0) continue; await evalOrder(o, k); }
   }
 };
 async function afterAccountChange() { DIRTY = true; await render(); save(); }
@@ -296,9 +370,10 @@ async function advanceTo(target, light) {       // 播放: 只向前, 逐日过�
 function tradesAfter(di) { return ACC.fills.filter(f => f.k > di).length + ACC.orders.filter(o => !o.expired && o.placedIdx > di).length; }
 function rollbackTo(di) {
   const keep = [], back = [];
-  for (const f of ACC.fills) { if (f.k <= di) keep.push(f);                       // 之后的成交撤销; 其中打板成交对应的委托恢复为待成交
-    else if (f.rule === '打板') back.push({ id: Date.now() + Math.random(), type: 'BOARD', code: f.code, name: f.name, q: f.q, placedIdx: f.placedIdx != null ? f.placedIdx : f.k - 1, placed: '' }); }
-  for (const o of back) o.placed = CAL[o.placedIdx] || '';
+  for (const f of ACC.fills) { if (f.k <= di) keep.push(f);                       // 之后的成交撤销; 由委托产生的成交, 其委托恢复为待成交
+    else if (f.ord && f.ord.placedIdx <= di) back.push(Object.assign({}, f.ord));
+    else if (!f.ord && f.rule === '打板' && f.placedIdx <= di) back.push({ type: 'BOARD', side: 'BUY', code: f.code, name: f.name, q: f.q, placedIdx: f.placedIdx }); }   // 旧存档的打板成交
+  for (const o of back) { o.id = Date.now() + Math.random(); delete o.expired; o.placed = CAL[o.placedIdx] || o.placed || ''; }
   ACC.fills = keep;
   ACC.cash = INIT_CASH + keep.reduce((s, f) => s + (f.side === 'SELL' ? f.px * f.q : -f.px * f.q), 0);
   ACC.orders = ACC.orders.filter(o => o.placedIdx <= di).map(o => { const c = Object.assign({}, o); delete c.expired; return c; })
@@ -365,7 +440,7 @@ function step(dn) { dn = Math.trunc(dn); return dn ? (dn > 0 ? advanceTo(S.t + d
 function jump(date) { return goTo(date); }
 function zoom(v) { S.view = clamp(Math.round(v), 25, 3000); el.view.value = Math.min(600, S.view); el.viewn.textContent = S.view; render(); save(); }
 function pan(dc) { S.woff = clamp(S.woff + Math.trunc(dc), 0, S.t); render(); }
-async function setFocus(code) { S.focus = code; await render(); save(); }           // 只换焦点: t / mode / 账户不变
+async function setFocus(code) { S.focus = code; CPX_DIRTY = false; await render(); save(); }           // 只换焦点: t / mode / 账户不变
 async function setMode(m) {                     // 复盘=只读浏览; 模拟=可买卖。两者的时钟规则相同(前进逐日揭示, 后退回退)
   if (m === S.mode) return;
   S.mode = m; el.mode.value = S.mode; await render(); save();
@@ -430,12 +505,19 @@ function renderChart() {
       const x = X(s.pos[i]), y = Y(v); if (pen && s.pos[i] - s.pos[i - 1] !== 1) { g.moveTo(x, y); } else if (!pen) { g.moveTo(x, y); } else { g.lineTo(x, y); } pen = true; }
     g.stroke(); g.lineWidth = 1; };
   poly(s.ma20, ACC_); poly(s.ma60, '#6ea8fe');
-  for (const f of ACC.fills) { if (f.code !== S.focus || f.k < L0 || f.k > R) continue;
-    const x = X(f.k), y = Y(f.px); g.fillStyle = f.side === 'BUY' ? UP : DN; g.beginPath();
-    if (f.side === 'BUY') { g.moveTo(x, y + 5); g.lineTo(x - 5, y + 13); g.lineTo(x + 5, y + 13); } else { g.moveTo(x, y - 5); g.lineTo(x - 5, y - 13); g.lineTo(x + 5, y - 13); }
-    g.closePath(); g.fill(); }
-  for (const o of ACC.orders) { if (o.expired || o.code !== S.focus) continue; const x = X(Math.max(o.placedIdx, L0));   // 挂着的打板单: 黄色空心三角 + "打"
-    g.strokeStyle = ACC_; g.beginPath(); g.moveTo(x, KG.pB - 14); g.lineTo(x - 5, KG.pB - 4); g.lineTo(x + 5, KG.pB - 4); g.closePath(); g.stroke(); g.fillStyle = ACC_; g.fillText('打', x + 7, KG.pB - 5); }
+  g.textAlign = 'center';
+  for (const f of ACC.fills) { if (f.code !== S.focus || f.k < L0 || f.k > R) continue;   // 成交标记: ▲买 / ▼卖 + 方式字; 同K线双触发加 !
+    const x = X(f.k), y = Y(f.px), b = f.side === 'BUY'; g.fillStyle = b ? UP : DN; g.beginPath();
+    if (b) { g.moveTo(x, y + 5); g.lineTo(x - 5, y + 13); g.lineTo(x + 5, y + 13); } else { g.moveTo(x, y - 5); g.lineTo(x - 5, y - 13); g.lineTo(x + 5, y - 13); }
+    g.closePath(); g.fill(); g.fillText((RULE[f.rule] || '') + (f.note ? '!' : ''), x, b ? y + 24 : y - 17); }
+  for (const o of ACC.orders) {                  // 挂着的委托: 条件单 = 虚线横线(触发价, 标原始价); 打板 = 黄色空心三角"打"; 次日开盘 = "次"/"竞"
+    if (o.expired || o.code !== S.focus) continue; const x = X(Math.max(o.placedIdx, L0));
+    if (o.type === 'COND') { const p = o.raw * s.adj[i1]; if (p < lo || p > hi) continue; const y = Y(p), col = o.side === 'BUY' ? ACC_ : '#6ea8fe';
+      g.strokeStyle = col; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x - colW / 2, y); g.lineTo(w - padR, y); g.stroke(); g.setLineDash([]);
+      g.fillStyle = col; g.textAlign = 'left'; g.fillText(COND[o.kind].name + ' ' + o.raw.toFixed(2), Math.min(x - colW / 2 + 2, w - padR - 78), y - 3); g.textAlign = 'center'; }
+    else if (o.type === 'BOARD') { g.strokeStyle = ACC_; g.beginPath(); g.moveTo(x, KG.pB - 14); g.lineTo(x - 5, KG.pB - 4); g.lineTo(x + 5, KG.pB - 4); g.closePath(); g.stroke(); g.fillStyle = ACC_; g.fillText('打', x, KG.pB - 19); }
+    else { g.fillStyle = '#6ea8fe'; g.fillText(o.side === 'BUY' ? '次' : '竞', x, KG.pB - 19); } }
+  g.textAlign = 'left';
   const lc = s.c[i1]; g.fillStyle = ACC_; g.fillRect(w - padR, Y(lc) - 8, padR, 16); g.fillStyle = '#111'; g.fillText(lc.toFixed(2), w - padR + 6, Y(lc) + 4);
   if (s.pos[i1] < R) { NOTICE = 'suspended'; g.fillStyle = ACC_; g.fillText('最后交易日 ' + fmtD(CAL[s.pos[i1]]) + '（当日无交易）', w - padR - 250, padT + 14); }
 }
@@ -560,6 +642,46 @@ async function renderLists() {                    // 全部来自 T 日(=窗口�
   el.lhead.textContent = fmtD(CAL[R0]) + ' ' + name + ' ' + rows.length + ' 只' + (S.tab === 'up' ? '（一字 ' + oneword + '）' : '')
     + ' · 点行切换焦点';
 }
+/* ── 净值 vs 基准 ──────────────────────────────────────────────────────── */
+let EQ = null;                                    // 最近一次绘制的净值信息 (测试钩子用)
+async function renderEquity() {                   // 只画到窗口右缘 r (≤ t ≤ 已播放的最远日)。策略 = 总资产(收盘盯市), 基准 = 等权全A日收益累乘; 都以"模拟起点的前一日"为 1.00
+  const { g, w, h } = setupCanvas(el.eqc); g.clearRect(0, 0, w, h); g.font = '11px -apple-system,"PingFang SC",sans-serif'; g.textAlign = 'left';
+  const a = r(), L0 = l(); DRAWN.equity = { maxIdx: -1, points: 0 }; EQ = { base: CAL[S.start], last: null };
+  g.fillStyle = DIM; g.fillText('净值 · 起点前一日 = 1.00（模拟起点 ' + fmtD(CAL[S.start]) + '）· 只画到窗口右缘 ' + fmtD(CAL[a]), 8, 14);
+  if (a < S.start) { g.fillStyle = ACC_; g.fillText('当前日期在模拟起点之前', 8, 40); return; }
+  const D = a - S.start + 1;                      // j = 0 → 起点前一日; j ≥ 1 → 第 (S.start + j − 1) 日收盘
+  const cash = new Float64Array(D + 1), chg = new Map();
+  for (const f of ACC.fills) { if (f.k < S.start || f.k > a) continue; const j = f.k - S.start + 1;
+    cash[j] += (f.side === 'BUY' ? -1 : 1) * f.px * f.q;
+    if (!chg.has(f.code)) chg.set(f.code, new Int32Array(D + 1)); chg.get(f.code)[j] += f.side === 'BUY' ? f.q : -f.q; }
+  for (const c of chg.keys()) if (!SER.has(c)) await loadSeries(c);
+  const books = [];
+  for (const [c, dq] of chg) { const s = SER.get(c), p = new Float64Array(D + 1).fill(NaN); if (s) { for (let j = 1; j <= D; j++) { const i = atOrBefore(s, S.start - 1 + j); if (i >= 0) p[j] = s.c[i]; } } books.push({ dq, p, n: 0 }); }
+  const strat = new Float64Array(D + 1); let c0 = INIT_CASH;
+  for (let j = 0; j <= D; j++) { c0 += cash[j]; let v = c0; for (const b of books) { b.n += b.dq[j]; if (b.n && b.p[j] === b.p[j]) v += b.n * b.p[j]; } strat[j] = v; }
+  const bench = new Float64Array(D + 1), ew = MK && MK.cols.ew_ret; bench[0] = 1;
+  for (let j = 1; j <= D; j++) { const e = ew ? ew[S.start - 1 + j] : null; bench[j] = bench[j - 1] * (1 + (e || 0) / 100); }
+  const j0 = Math.max(0, L0 - S.start + 1);       // 窗口左缘对应的 j (窗口比起点更早时从起点画起)
+  let lo = Infinity, hi = -Infinity; for (let j = j0; j <= D; j++) { lo = Math.min(lo, strat[j] / strat[0], bench[j]); hi = Math.max(hi, strat[j] / strat[0], bench[j]); }
+  if (!(hi > lo)) { lo -= 0.01; hi += 0.01; } const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+  const padL = 8, padR = 62, padT = 24, padB = 8, colW = (w - padL - padR) / S.view;
+  const X = di => padL + (di - L0 + 0.5) * colW, Y = v => padT + (h - padT - padB) * (1 - (v - lo) / (hi - lo));
+  g.strokeStyle = '#1c222b'; for (let k = 0; k <= 2; k++) { const y = padT + (h - padT - padB) * k / 2; g.beginPath(); g.moveTo(padL, y); g.lineTo(w - padR, y); g.stroke(); }
+  const line = (get, color) => { g.strokeStyle = color; g.lineWidth = 1.4; g.beginPath(); let pen = false;
+    for (let j = j0; j <= D; j++) { const x = X(S.start - 1 + j), y = Y(get(j)); if (!pen) { g.moveTo(x, y); pen = true; } else g.lineTo(x, y); }
+    g.stroke(); g.lineWidth = 1; };
+  const sN = strat[D] / strat[0], bN = bench[D], rel = sN / bN - 1;
+  line(j => bench[j], '#6ea8fe'); line(j => strat[j] / strat[0], ACC_);
+  const ly = v => clamp(Y(v), padT + 10, h - padB - 4);
+  const ys = clamp(Y(sN), padT + 10, h - padB - 4); let yb = clamp(Y(bN), padT + 10, h - padB - 4);   // 右缘标签各按自己的数值高度; 太近时按原有上下关系错开
+  if (Math.abs(ys - yb) < 13) yb = clamp(yb <= ys ? ys - 13 : ys + 13, padT + 10, h - padB - 4);
+  g.fillStyle = ACC_; g.fillText('策略 ' + sN.toFixed(4), w - padR + 6, ys); g.fillStyle = '#6ea8fe'; g.fillText('基准 ' + bN.toFixed(4), w - padR + 6, yb);
+  g.fillStyle = ACC_; g.fillText('— 策略 ' + sN.toFixed(4), 8, 28); g.fillStyle = '#6ea8fe'; g.fillText('— 等权全A基准 ' + bN.toFixed(4), 110, 28);
+  g.fillStyle = rel >= 0 ? UP : DN; g.fillText('超额 ' + (rel >= 0 ? '+' : '') + (rel * 100).toFixed(2) + '%', 262, 28);
+  if (!ew) { g.fillStyle = ACC_; g.fillText('基准列缺失：market.json 没有 ew_ret', 8, h - 6); }
+  DRAWN.equity = { maxIdx: a, points: D - j0 + 1 };
+  EQ = { base: CAL[S.start], last: { strat: sN, bench: bN, rel }, eq: Array.from(strat), bench: Array.from(bench), D, start: S.start, maxIdx: a };
+}
 async function renderReadout() {
   const R = r(); if (!MK || R >= MK.dates.length) { el.readout.textContent = ''; return; }
   const c = MK.cols, v = k => c[k][R];
@@ -582,10 +704,13 @@ async function renderPanel() {
   el.pnl.className = el.pnlpc.className = pl > 0.5 ? 'up' : pl < -0.5 ? 'dn' : '';
   el.pos.querySelector('tbody').innerHTML = pos.map(p => { const m = px[p.code], pnl = m ? (m[1] / p.cost - 1) * 100 : NaN;
     return '<tr data-c="' + p.code + '"><td>' + p.code + ' ' + p.name + '</td><td>' + p.qty + '</td><td>' + sellableQty(p, S.t) + '</td><td>' + p.cost.toFixed(2) + '</td><td>' + (m ? m[1].toFixed(2) : '—') + '</td><td class="' + (pnl >= 0 ? 'up' : 'dn') + '">' + (isNaN(pnl) ? '—' : pnl.toFixed(2) + '%') + '</td></tr>'; }).join('') || '<tr><td colspan="6" class="small">无持仓</td></tr>';
-  el.ods.querySelector('tbody').innerHTML = ACC.orders.filter(o => !o.expired).map(o => '<tr><td>' + o.code + '</td><td>' + o.q + '</td><td>' + fmtD(o.placed) + '</td><td><button data-x="' + o.id + '">撤</button></td></tr>').join('') || '<tr><td colspan="4" class="small">无</td></tr>';
-  el.fl.querySelector('tbody').innerHTML = ACC.fills.slice(-12).reverse().map(f => '<tr><td>' + fmtD(f.d) + '</td><td>' + f.code + '</td><td class="' + (f.side === 'BUY' ? 'up' : 'dn') + '">' + (f.side === 'BUY' ? '买' : '卖') + '</td><td>' + f.px.toFixed(3) + '</td><td>' + f.q + '</td></tr>').join('') || '<tr><td colspan="5" class="small">无</td></tr>';
+  const otype = o => o.type === 'COND' ? COND[o.kind].name + (o.side === 'BUY' ? '买' : '卖') : o.type === 'BOARD' ? '打板买' : (o.side === 'BUY' ? '次日开盘买' : '竞价卖出');
+  el.ods.querySelector('tbody').innerHTML = ACC.orders.filter(o => !o.expired).map(o => '<tr><td>' + o.code + '</td><td>' + otype(o) + '</td><td>' + o.q + '</td><td>' + (o.type === 'COND' ? o.raw.toFixed(2) : '—') + '</td><td>' + fmtD(o.placed) + '</td><td><button data-x="' + o.id + '">撤</button></td></tr>').join('')
+    + ACC.orders.filter(o => o.expired).slice(-4).map(o => '<tr class="small"><td>' + o.code + '</td><td>' + otype(o) + '</td><td>' + o.q + '</td><td>未成交</td><td colspan="2">' + o.expired + '</td></tr>').join('')
+    || '<tr><td colspan="6" class="small">无</td></tr>';
+  el.fl.querySelector('tbody').innerHTML = ACC.fills.slice(-14).reverse().map(f => '<tr><td>' + fmtD(f.d) + '</td><td>' + f.code + '</td><td class="' + (f.side === 'BUY' ? 'up' : 'dn') + '">' + (f.side === 'BUY' ? '买' : '卖') + '</td><td>' + (f.rule || '—') + (f.note ? ' <span class="warn" title="' + f.note + '">!</span>' : '') + '</td><td>' + f.px.toFixed(3) + '</td><td>' + f.q + '</td></tr>').join('') || '<tr><td colspan="6" class="small">无</td></tr>';
   const dis = S.mode === 'sim' && tradeDisabled();         // 复盘模式不置灰: 点买卖会自动切到模拟模式
-  el.obuy.disabled = el.osell.disabled = el.buy.disabled = el.sell.disabled = el.board.disabled = dis;
+  el.cond.disabled = el.nbuy.disabled = el.nsell.disabled = el.obuy.disabled = el.osell.disabled = el.buy.disabled = el.sell.disabled = el.board.disabled = dis;
   el.tradenote.textContent = S.mode !== 'sim' ? '复盘模式只读：点买卖会自动切到模拟模式，在当前日期成交' : (dis ? '该标的在当前日期无交易（停牌 / 未上市 / 已停止交易），不能下单' : '在当前日期按收盘价买卖（B / S 键）；打板单从次日起按涨停价成交，一字板不成交');
 }
 async function render() {
@@ -594,7 +719,9 @@ async function render() {
   el.lock.title = '已播放到 ' + fmtD(CAL[S.seenMax]) + '。时间条拖动和「转到」只能在这个日期之前；往右请用 › 或 ▶ 逐日播放，或点「跳到最新」';
   el.viewn.textContent = S.view;
   if (S.focus && SER.get(S.focus) == null) await loadSeries(S.focus);
-  renderChart(); renderTimebar(); renderHeat(); await renderReadout(); await renderLists(); await renderPanel();
+  if (!CPX_DIRTY) { const fb = focusBarAt(r()); el.cpx.value = fb && fb.hasBar ? fb.s.c[fb.i].toFixed(2) : ''; }   // 触发价默认 = 当前收盘价 (手动改过之后不覆盖)
+  DRAWN.equity.maxIdx = r();                       // 净值条在 render 末尾才画; 先同步登记上界(任何面板绘制的日期都 ≤ 当前右缘)
+  renderChart(); renderTimebar(); renderHeat(); await renderReadout(); await renderLists(); await renderPanel(); await renderEquity();
 }
 
 /* ── 交互 ─────────────────────────────────────────────────────────────── */
@@ -607,6 +734,10 @@ el.sell.addEventListener('click', () => mkt('SELL'));
 el.board.addEventListener('click', () => placeBoard());
 el.obuy.addEventListener('click', () => mkt('BUY', true));
 el.osell.addEventListener('click', () => mkt('SELL', true));
+el.cond.addEventListener('click', () => condOrder(el.ckind.value, el.cpx.value));
+el.nbuy.addEventListener('click', () => nextOpen('BUY'));
+el.nsell.addEventListener('click', () => nextOpen('SELL'));
+el.cpx.addEventListener('input', () => { CPX_DIRTY = true; });
 el.first.addEventListener('click', () => startAt(0));
 el.play.addEventListener('click', playToggle);
 el.latest.addEventListener('click', jumpLatest);
@@ -638,7 +769,7 @@ el.heat.addEventListener('click', e => { if (!HM || !CROSS) return;           //
   S.indFilter = CROSS.codes[HM.rows[ri]]; S.tab = 'member'; LSORT = { k: 'ret', d: -1 }; syncTabs(); renderLists(); renderHeat(); });
 let DRAG = null;
 el.k.addEventListener('mousedown', e => { DRAG = { x: e.clientX, woff: S.woff }; });
-window.addEventListener('mousemove', e => { if (!DRAG) return; const colW = KG ? KG.colW : 8; S.woff = clamp(DRAG.woff + Math.round((e.clientX - DRAG.x) / colW), 0, S.t); renderChart(); renderTimebar(); renderHeat(); });
+window.addEventListener('mousemove', e => { if (!DRAG) return; const colW = KG ? KG.colW : 8; S.woff = clamp(DRAG.woff + Math.round((e.clientX - DRAG.x) / colW), 0, S.t); renderChart(); renderTimebar(); renderHeat(); renderEquity(); });
 window.addEventListener('mouseup', () => { if (DRAG) { DRAG = null; renderReadout(); renderLists(); renderHeat(); renderPanel(); } });
 el.k.addEventListener('wheel', e => { e.preventDefault(); zoom(S.view * (e.deltaY > 0 ? 1.15 : 0.87)); }, { passive: false });
 let TBD = null;
@@ -709,7 +840,7 @@ window.__replay = {
   engineDays: () => ENGINE_DAYS, hasBar: di => { const fb = focusBarAt(di); return !!(fb && fb.hasBar); },
   lastBarPos: () => { const s = SER.get(S.focus); return s && s.c.length ? s.pos[s.c.length - 1] : -1; },
   firstBarPos: () => { const s = SER.get(S.focus); return s && s.c.length ? s.pos[0] : -1; },
-  codes: () => [...U2.keys()], meta: c => U2.get(c) || null, trade: mkt, board: placeBoard,
+  codes: () => [...U2.keys()], meta: c => U2.get(c) || null, trade: mkt, board: placeBoard, cond: condOrder, nextOpen, equity: () => EQ,
   flags: (di, code) => flagsOf(di, code),
   bar: (code, di) => { const s = SER.get(code); if (!s) return null; const i = atOrBefore(s, di); return i < 0 || s.pos[i] !== di ? null : { c: s.c[i], o: s.o[i], h: s.h[i], l: s.l[i], adj: s.adj[i] }; },
   /* 按 T 日涨跌停标记筛选代码: (flags & mask) === mask 且 (flags & notMask) === 0 。bit0触涨停 1封板 2一字板 3触跌停 4跌停 5一字跌停 6无涨跌幅限制 */

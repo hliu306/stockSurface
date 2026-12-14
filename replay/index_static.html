@@ -141,6 +141,7 @@ kbd{background:#21262d;border-radius:3px;padding:0 4px;font-size:11px;}
 'use strict';
 /* 状态: IND=当前行业码, STK=个股代码, IDX=回放位置, DATA=个股K线, IDATA=行业K线 */
 var UNI=null, INDNAME={}, MEMBERS={};   // universe缓存
+var AMT_K=1000, VOL_K=1;   // 单位换算系数: 成交额×AMT_K→元, 成交量×VOL_K→手 (个股接口=千元/手, 行业接口=元/股)
 var IND='881169', STK=null, DATA=null, IDATA=null, IDX=250*2, PLAY=null;
 var CASH=1000000, HOLDS={}, TRADES=[], SCENE='default';
 var ORDERS=[];            // 条件单: {sym,name,side,px,q,state:'wait'|'done',placedD,doneD}
@@ -187,6 +188,7 @@ function loadStock(cb){
   pj.then(j=>{
     DATA=j.rows.filter(function(r){ return r[1]!=null&&r[4]!=null&&isFinite(r[1])&&isFinite(r[4]); })
       .map(function(r){ return {d:String(r[0]),o:r[1],h:r[2],l:r[3],c:r[4],v:r[5]||0,a:r[6]||0}; });
+    AMT_K = STK?1000:1; VOL_K = STK?1:0.01;   // 个股: 额=千元, 量=手; 行业: 额=元, 量=股
     IDX=Math.min(VIEW-1, DATA.length-1);   // 每次切换=从最早数据开始铺满一个幅面
     if(IDX<0) IDX=DATA.length-1>=0?DATA.length-1:0;
     WOFF=0;   // 切换=回到回放前沿
@@ -484,7 +486,7 @@ function drawAll(){
   var padL=PADL, padR=PADR, padT=34, padB=20;
   var s=Math.max(0, IDX-WOFF-VIEW+1), e=IDX-WOFF;
   var bars=DATA.slice(s,e+1);
-  if(!bars.length) return;
+  if(!bars.length){ KG=null; return; }   // 无K线时清掉旧几何, 防划线沿用上一只标的的坐标尺度
   function ma(n,i){ var st=Math.max(0,i-n+1), sum=0; for(var j=st;j<=i;j++) sum+=DATA[j].c; return sum/(i-st+1); }
   var lo=Infinity, hi=-Infinity, vmax=0;
   bars.forEach(function(b){ if(b.l<lo)lo=b.l; if(b.h>hi)hi=b.h; if(b.v>vmax)vmax=b.v; });
@@ -754,27 +756,20 @@ function trade(side){
     TRADES.push({sym:sym,name:UNI[sym]?UNI[sym].name:(INDNAME[sym]||sym),side:'SELL',d:DATA[IDX].d,px:px,q:q,cost:h2.cost,pnl:pnl,ret:px/h2.cost-1});
     if(h2.q===0) delete HOLDS[sym]; else HOLDS[sym]=h2;
   }
-  TRADES.push({sym:sym,name:UNI[sym]?UNI[sym].name:(INDNAME[sym]||sym),side:side==='BUY'?'BUY':'SELL',d:DATA[IDX].d,px:px,q:q});
+  if(side==='BUY') TRADES.push({sym:sym,name:UNI[sym]?UNI[sym].name:(INDNAME[sym]||sym),side:'BUY',d:DATA[IDX].d,px:px,q:q});   // 卖出已在上面记过(带pnl), 不再重复记一笔
   save(); drawAll(); renderStats();
 }
 /* ---------- 划线条件单 ---------- */
-function yFromPx(p){   // 主图价格→Y(用drawK同款尺度: 最后一根窗口的尺度重算)
-  var s=Math.max(0, IDX-WOFF-VIEW+1), e=Math.max(s, IDX-WOFF);
-  var lo=Infinity, hi=-Infinity;
-  for(var i=s;i<=e;i++){ var b=DATA[i]; if(!b) continue; if(b.l<lo)lo=b.l; if(b.h>hi)hi=b.h; }
-  if(!isFinite(lo)||!isFinite(hi)) return null;
-  var cv=$('kbar'), H=cv.clientHeight||400, top=14, bot=26;
-  var sc=(H-top-bot)/Math.max(1e-9, hi-lo);
-  return top + (hi-p)*sc;
+/* 价格<->Y: 统一用主图 drawAll 写出的坐标尺度 KG (含MA包络与5%边距), 与蜡烛同一坐标系。
+   旧实现自带一套几何(上14/下26/全画布高), 与K线的(上34/不含成交量区)不同, 划线与蜡烛错位且偏差随画布高度增大 */
+function yFromPx(p){   // 主图价格→Y(canvas内坐标)
+  if(!KG) return null;
+  return KG.padT + (KG.pB-KG.padT)*(1-(p-KG.lo)/(KG.hi-KG.lo));
 }
-function pxFromY(my){  // 主图Y→价格(划线取价用)
-  var s=Math.max(0, IDX-WOFF-VIEW+1), e=Math.max(s, IDX-WOFF);
-  var lo=Infinity, hi=-Infinity;
-  for(var i=s;i<=e;i++){ var b=DATA[i]; if(!b) continue; if(b.l<lo)lo=b.l; if(b.h>hi)hi=b.h; }
-  if(!isFinite(lo)||!isFinite(hi)) return null;
-  var cv=$('kbar'), H=cv.clientHeight||400, top=14, bot=26;
-  var sc=(H-top-bot)/Math.max(1e-9, hi-lo);
-  return hi - (my-top)/sc;
+function pxFromY(my){  // 主图Y→价格(划线取价用); 价格区(不含成交量区)之外不取价
+  if(!KG || my==null) return null;
+  if(my<KG.padT || my>KG.pB) return null;
+  return KG.lo + (KG.hi-KG.lo)*(1-(my-KG.padT)/(KG.pB-KG.padT));
 }
 function toast(msg){
   var t=$('toast'); t.textContent=msg; t.classList.add('show');
@@ -815,7 +810,7 @@ function bindLineEvents(){
     if(!LINE) return;
     var r=kb.getBoundingClientRect();
     var p=pxFromY(ev.clientY - r.top);
-    if(p==null) return;
+    if(p==null){ toast('请在价格区(成交量区上方)点击落线'); return; }
     var q=parseInt($('qty').value||'0',10);
     if(!q || q%100){ toast('先在右侧填好股数(100整数倍)'); return; }
     var sym=STK||IND;
@@ -860,7 +855,7 @@ function execTrade(o, px, d){   // 条件单成交复用trade的账务(不alert,
     TRADES.push({sym:sym,name:o.name,side:'SELL',d:d,px:px,q:o.q,cost:h2.cost,pnl:pnl,ret:px/h2.cost-1});
     if(h2.q===0) delete HOLDS[sym]; else HOLDS[sym]=h2;
   }
-  TRADES.push({sym:sym,name:o.name,side:o.side,d:d,px:px,q:o.q});
+  if(o.side==='BUY') TRADES.push({sym:sym,name:o.name,side:'BUY',d:d,px:px,q:o.q});   // 卖出已在上面记过(带pnl), 不再重复记一笔
 }
 function renderStats(){
   var sells=TRADES.filter(function(t){return t.pnl!==undefined;});
@@ -885,10 +880,22 @@ function renderStats(){
 function save(){
   try{ localStorage.setItem('replay_save_'+SCENE, JSON.stringify({scene:SCENE,cash:CASH,holds:HOLDS,trades:TRADES,orders:ORDERS})); }catch(e){}
 }
+/* 旧存档兼容: 2026-12-14 之前每笔卖出被记两次(一笔带pnl, 一笔不带)。载入时按(代码,日期,数量,价格)配对,
+   去掉不带pnl的多余项; 无配对的不带pnl卖出(理论上不存在)原样保留。纯展示层清洗, 下次save()才会写回文件 */
+function normalizeTrades(tr){
+  var used={}, out=[];
+  for(var i=0;i<tr.length;i++){ var t=tr[i];
+    if(t.side==='SELL'&&t.pnl!==undefined){ var k=t.sym+'|'+t.d+'|'+t.q+'|'+t.px; used[k]=(used[k]||0)+1; } }
+  for(var j=0;j<tr.length;j++){ var t2=tr[j];
+    if(t2.side==='SELL'&&t2.pnl===undefined){ var k2=t2.sym+'|'+t2.d+'|'+t2.q+'|'+t2.px;
+      if(used[k2]>0){ used[k2]--; continue; } }
+    out.push(t2); }
+  return out;
+}
 function loadSave(){
   var j={};
   try{ j=JSON.parse(localStorage.getItem('replay_save_'+SCENE)||'{}'); }catch(e){}
-  CASH=j.cash!=null?j.cash:1000000; HOLDS=j.holds||{}; TRADES=j.trades||[]; ORDERS=j.orders||[];
+  CASH=j.cash!=null?j.cash:1000000; HOLDS=j.holds||{}; TRADES=normalizeTrades(j.trades||[]); ORDERS=j.orders||[];
   renderOrders(); renderStats(); drawAll();
 }
 
@@ -949,7 +956,7 @@ function bind(){
     var s=Math.max(0,IDX-WOFF-VIEW+1);
     if(k<0||k>=DATA.slice(s,IDX-WOFF+1).length){ tip.style.display='none'; return; }
     var b=DATA[s+k];
-    var html='<b>'+b.d+'</b> 个股 '+(STK&&UNI[STK]?UNI[STK].name:'-')+'<br>O '+b.o.toFixed(2)+'  H '+b.h.toFixed(2)+'  L '+b.l.toFixed(2)+'  C '+b.c.toFixed(2)+'<br>V '+(b.v/1e4>=1?(b.v/1e4).toFixed(1)+'万手':b.v.toFixed(0)+'手')+'  额 '+(b.a/1e8>=1?(b.a/1e8).toFixed(2)+'亿':(b.a/1e4).toFixed(0)+'万');
+    var html='<b>'+b.d+'</b> 个股 '+(STK&&UNI[STK]?UNI[STK].name:'-')+'<br>O '+b.o.toFixed(2)+'  H '+b.h.toFixed(2)+'  L '+b.l.toFixed(2)+'  C '+b.c.toFixed(2)+'<br>V '+((b.v*VOL_K)/1e4>=1?((b.v*VOL_K)/1e4).toFixed(1)+'万手':(b.v*VOL_K).toFixed(0)+'手')+'  额 '+((b.a*AMT_K)/1e8>=1?((b.a*AMT_K)/1e8).toFixed(2)+'亿':((b.a*AMT_K)/1e4).toFixed(0)+'万');
     if(IDATA){ var found=null;
       for(var q=0;q<IDATA.length;q++){ if(IDATA[q].d===b.d){ found=IDATA[q]; break; } }
       if(found){ var pcp=found.o?(found.c/found.o-1)*100:null;

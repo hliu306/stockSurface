@@ -7,3 +7,15 @@ __pycache__/
 .DS_Store
 nohup.out
 *.log
+
+# Replay V2 运行产物与备份（数据不入仓）
+backup/
+replay/cs/
+replay/stock/
+replay/saves/
+replay/calendar.json
+replay/universe2.json
+replay/market.json
+replay/cross.json
+replay/tier.json
+replay/universe.json

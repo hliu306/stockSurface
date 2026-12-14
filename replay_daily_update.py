@@ -4,7 +4,8 @@
 #   ① tushare daily 逐交易日补 ohlc_full.parquet (节假日自动跳过)
 #   ② cross.json 重建: 90行业×全日期 [日涨跌幅%, 20日动量%] (源=ths_kline/*.json)
 #   ③ tier.json 重建: SectorScore 矩阵 (源=stock_heat_tier.json → 轻量mat)
-#   ④ 清 replay/stock/*.json.gz 按需缓存 (旧日期缺新股数据)
+#   ④ V2 数据层: calendar.json/universe2.json (同步) + 截面切片 cs/*.bin 与 market.json (服务重启后后台全量重建)
+#      stock/*.json.gz 缓存不再每日清空, 新鲜度由服务端 stock/_meta.json 判定
 #   ⑤ 重启 replay-serve (内存持有 ohlc_full)
 # 用法: replay_daily_update.py [--check]   --check=只校验不落盘
 import json, os, glob, sys, subprocess, requests
@@ -121,11 +122,23 @@ def build_tier():
     log(f'  tier.json: {len(codes)}行业 × {len(dates)}日, 尾={dates[-1]}')
     return True
 
-# ── ④ 清按需gz缓存 ─────────────────────────────
-def clear_cache():
-    n = 0
-    for f in glob.glob(f'{RP}/stock/*.json.gz'): os.remove(f); n += 1
-    if n: log(f'  清gz缓存 {n} 个')
+# ── ④ Replay V2 数据层 ─────────────────────────
+#    calendar.json / universe2.json 同步构建(快); 截面切片 cs/*.bin + market.json 为全量重建(较慢),
+#    在服务重启之后以独立会话后台执行: cron worker 被杀也不中断; 逐文件原子写, 失败则次日自愈
+V2_BUILD = '/mnt/e/stockSurface/replay_v2_build.py'
+CS_BUILD = '/mnt/e/stockSurface/replay_cs_build.py'
+
+def build_v2():
+    r = subprocess.run(['/usr/bin/python3.12', V2_BUILD], capture_output=True, text=True, timeout=600)
+    if r.returncode: raise RuntimeError('replay_v2_build失败: ' + (r.stderr or '')[-300:])
+    for line in (r.stdout or '').strip().split('\n')[-2:]: log(line)
+    return True
+
+def launch_cs_build():
+    logf = open(f'{RP}/cs_build.log', 'a')
+    subprocess.Popen(['/usr/bin/python3.12', CS_BUILD], stdout=logf, stderr=subprocess.STDOUT,
+                     stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    log('  cs 截面构建已后台启动 (日志 replay/cs_build.log)')
     return True
 
 # ── ⑤ 重启服务 ─────────────────────────────────
@@ -151,6 +164,12 @@ if __name__ == '__main__':
         sys.exit(0)
     changed = update_ohlc()
     if changed: update_adj_events()
-    build_cross(); build_tier(); clear_cache()
+    build_cross(); build_tier()
+    v2ok = True
+    try: build_v2()
+    except Exception as e:                      # V2 数据层失败不阻塞服务重启(旧页仍能用上新数据); 保留非0退出以触发告警
+        v2ok = False; log('  ⚠ V2 数据层未更新: ' + str(e)[:200])
     restart_server()
-    log('DONE')
+    if v2ok: launch_cs_build()                  # 切片依赖日历; 日历没更新时重建无意义
+    log('DONE' if v2ok else 'DONE (V2数据层未更新)')
+    if not v2ok: sys.exit(3)

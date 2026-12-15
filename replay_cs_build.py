@@ -35,6 +35,29 @@ def roll(keys, values, win, fn, minp):
     return r.reset_index(level=0, drop=True).reindex(s.index).values
 
 
+def st_infer(cid, hi, lo, cl, ref, nolimit, main, min_len=10, min_ev=3, eps=0.0051):
+    """主板 ST 档位推断 (区段法) → 与输入等长的 bool 数组 (非主板恒为 False)。
+       当日整根 K 线落在 5% 涨跌停价之内 = "5% 档位相容日"; 连续相容日为一段 (换代码或出现不相容日即开新段);
+       段长 >= min_len 且段内 >= min_ev 次精确档位收盘 (涨停或跌停, 哪一侧都算) → 整段按 ST (5%) 处理。
+       2026-12-15 对照 baostock 逐日 isST (2023-2026, 主板, 约 188 万股票日) 评估: 查准率 97.7% / 查全率 86.0% / 漏记 ST 涨停 907;
+       旧规则 (近120根内最高涨幅<=5.25% 且 >=2 次收在最高的 5% 涨停) 为 98.2% / 48.7% / 5775 —— 旧规则 90% 的漏判来自窗口被戴帽前的日子污染。
+       评估脚本: replay_st_audit.py。仍会漏的: ST 区段内因除权因子缺失等原因 K 线越过 5% 档位价而被打断、或段内精确档位收盘不足 3 次的。"""
+    out = np.zeros(len(cid), bool)
+    idx = np.flatnonzero(main & ~nolimit)
+    if not len(idx):
+        return out
+    LU, LD = rhu(ref[idx] * 1.05), rhu(ref[idx] * 0.95)
+    h_, l_, c_ = hi[idx], lo[idx], cl[idx]
+    ok = (h_ <= LU + eps) & (l_ >= LD - eps)
+    ev = ((c_ >= h_ - 1e-9) & (c_ >= LU - eps)) | ((c_ <= l_ + 1e-9) & (c_ <= LD + eps))
+    c = cid[idx]
+    run = np.cumsum(np.r_[True, c[1:] != c[:-1]] | ~ok)                  # 段编号: 全局唯一 (换代码也递增)
+    key, _ = pd.factorize(run)
+    n_ok = np.bincount(key, weights=ok).astype(np.int64); n_ev = np.bincount(key, weights=ev).astype(np.int64)
+    out[idx] = ok & (n_ok[key] >= min_len) & (n_ev[key] >= min_ev)
+    return out
+
+
 def ew_from_slices(cal):
     """等权全A日收益(bp): 每个交易日对切片里有数据的代码取 ret 的简单平均。只读切片文件, 与切片同源;
     也供 replay_cs_build.py --bench-only 单独补算 market.json 的 ew_ret 列 (不必全量重建)"""
@@ -45,8 +68,8 @@ def ew_from_slices(cal):
             out.append(np.nan); continue
         raw = np.fromfile(p, dtype=np.uint8)
         n = int(raw[:16].view('<u4')[1])
-        ret = raw[16:16 + 2 * n].view('<i2')
-        v = ret[ret != -32768]
+        ret = raw[16:16 + 2 * n].view('<i2'); fl = raw[16 + 2 * n:16 + 3 * n]
+        v = ret[(ret != -32768) & ((fl & 64) == 0)]                # 剔除上市前 5 根 (flags bit6 = 无涨跌幅限制): 打新收益不可复制, 不进基准
         out.append(v.mean() if v.size else np.nan)
     return np.array(out)
 
@@ -115,11 +138,18 @@ def main(force):
     hi, lo, cl, op = df.high.values, df.low.values, df.close.values, df.open.values
     np.seterr(invalid='ignore', divide='ignore')
     hr = hi / ref - 1; cr = cl / ref - 1
-    # ST 档位推断(仅主板): 近120根内最高涨幅从未超过5.25%, 且至少2天"收在当日最高且涨幅贴近5%"
-    c5 = ((cl >= hi - 1e-9) & (cr >= 0.0455) & (cr <= 0.0545)).astype(float)
-    mx120 = roll(cid, np.where(np.isnan(hr), 0.0, hr), 120, 'max', 60)
-    c5_120 = roll(cid, np.where(np.isnan(hr), 0.0, c5), 120, 'sum', 60)
-    st_inf = (mx120 <= 0.0525) & (c5_120 >= 2) & main & (df.bar_n.values >= 60)
+    st_inf = st_infer(cid, hi, lo, cl, ref, nolimit, main)             # ST 档位推断 (仅主板, 区段法, 见 st_infer) —— 兜底
+    st_known = np.zeros(len(df), bool)                                 # 有权威标志的行: baostock 逐日 isST (交易所口径, 按日对齐 = 时间点正确)
+    tp = f'{RP}/st_truth_cache.parquet'
+    if os.path.exists(tp):                                             # replay_st_truth_refresh.py 每周增量刷新; 文件不存在就纯推断
+        st = pd.read_parquet(tp, columns=['ts_code', 'date', 'isST', 'tradestatus'])
+        st = st[(st.tradestatus == '1') & st.ts_code.isin(set(all_codes))].copy()
+        st['trade_date'] = st.date.astype('int64'); st['cid'] = st.ts_code.map(cmap).astype('int32')
+        st = st[st.trade_date.astype(str).isin(DI)][['cid', 'trade_date', 'isST']].rename(columns={'isST': 'st_true'}); st['st_true'] = st.st_true.astype(str) == '1'
+        df['st_true'] = df[['cid', 'trade_date']].merge(st, on=['cid', 'trade_date'], how='left').st_true.values
+        st_known = df.st_true.notna().values
+        st_inf = main & np.where(st_known, df.st_true.fillna(False).values.astype(bool), st_inf)   # 非主板 (20%/30% 档) 不受 ST 影响
+    st_heur = st_inf & ~st_known                                       # 靠推断得出的 ST 行 (flags bit7); 有权威标志的行 bit7 = 0
     brk = np.where(st_inf, 5, base).astype(np.int16)
     LU = rhu(ref * (1 + brk / 100)); LD = rhu(ref * (1 - brk / 100))
     eps = 0.0051
@@ -139,15 +169,16 @@ def main(force):
     streak = np.where(seal, np.minimum(cs_ - rc, 255), 0).astype(np.uint8)
     flags = (f_tu.astype(np.uint8) | (f_su.astype(np.uint8) << 1) | (f_ou.astype(np.uint8) << 2)
              | (f_td.astype(np.uint8) << 3) | (f_sd.astype(np.uint8) << 4) | (f_od.astype(np.uint8) << 5)
-             | (nolimit.astype(np.uint8) << 6) | (st_inf.astype(np.uint8) << 7))
-    valid = ~nolimit
+             | (nolimit.astype(np.uint8) << 6) | (st_heur.astype(np.uint8) << 7))
+    valid = ~nolimit                                             # 市场汇总 (涨跌家数/中位数) 只计有涨跌幅限制的行: 上市前 5 根的无限制涨幅不可复制, 不进宽度统计
+    hasret = (df.bar_n.values >= 1) & (ref == ref) & (ref > 0)   # 有收益的行 (含上市前 5 根): 切片里保留收益, 榜单才能显示上市首周的新股 (以前被当成无数据)
     ret_bp = cr * 1e4
     ret16 = np.full(len(df), -32768, np.int16)
-    ret16[valid] = np.clip(np.round(ret_bp[valid]), -32767, 32767).astype(np.int16)
+    ret16[hasret] = np.clip(np.round(ret_bp[hasret]), -32767, 32767).astype(np.int16)
     amt = (df.amount.values / 1e5).astype(np.float32)
     turn = df.turnover_rate.values.astype(np.float32)
     fmv = np.where((turn > 0) & (turn == turn), amt / (turn / 100.0), np.nan).astype(np.float32)
-    log(f'  标记完成: 触板 {int(f_tu.sum())} 封板 {int(f_su.sum())} ST推断行 {int(st_inf.sum())} ({time.time()-t0:.0f}s)')
+    log(f'  标记完成: 触板 {int(f_tu.sum())} 封板 {int(f_su.sum())} ST行 {int(st_inf.sum())} (其中权威标志 {int((st_inf & st_known).sum())}, 推断 {int(st_heur.sum())}; 有权威标志的行合计 {int(st_known.sum())}) ({time.time()-t0:.0f}s)')
 
     # ── 市场汇总用滚动特征 (复权收盘 = 逐日收益累乘) ──
     lr = np.where(valid & (ret_bp == ret_bp), cl / np.where(ref > 0, ref, 1), 1.0)

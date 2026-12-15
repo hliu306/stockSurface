@@ -143,16 +143,34 @@ def load_exchange_delist(max_age_days=7):
     return new, 'api'
 
 
+def load_ths_universe():
+    """个股 → 同花顺行业 + 简称: 直接读 ths_universe.parquet (来源: 同花顺行业板块成分页, 由 fetch_ths_universe.py 抓取), 不再经过 replay/universe.json。
+       映射超过 36 小时就重抓 (约 370 个页面, 几分钟); 重抓失败沿用旧文件; 文件不存在时退回 universe.json。返回 ({ts_code: {name, ind}}, 来源说明)"""
+    import importlib.util
+    B = os.path.dirname(RP); p = f'{B}/ths_universe.parquet'; src = 'universe.json'
+    try:
+        spec = importlib.util.spec_from_file_location('ftu', f'{B}/fetch_ths_universe.py')
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        done, n = m.fetch_ths_universe()
+        src = ('ths_universe 重抓 ' if done else 'ths_universe 缓存 ') + f'{n} 只'
+    except Exception as e:
+        src = 'ths_universe 抓取失败, 沿用旧文件 (' + str(e)[:70] + ')'; print('  ' + src)
+    if os.path.exists(p):
+        tu = pd.read_parquet(p).drop_duplicates('code')
+        return {str(r.code).zfill(6): {'name': r.stock_name, 'ind': r.ths_industry} for r in tu.itertuples(index=False)}, src
+    return {ts[:6]: v for ts, v in json.load(open(f'{RP}/universe.json')).items()}, src + ' → universe.json'
+
+
 def build_universe2(cal_last):
     """证券主表 items: [ts_code, 名称, 同花顺行业(名,可空), 首根K线日, 末根K线日, 上市日, 退市日, tushare行业(仅无同花顺行业时填)]
-       名称/行业为现行值 (已知局限: 历史名称不可得)。
-       取值顺序 —— 名称: 同花顺快照 → tushare → 交易所现市清单 → 交易所终止上市清单;
-                  上市日: tushare → 交易所现市清单 → 交易所终止上市清单; 退市日: tushare → 交易所终止上市清单 (沪市为暂停上市日近似)。
-       tushare stock_basic 上限 5 次/天, 交易所清单 (akshare) 是不占额度的兜底"""
+       名称/行业为现行值 (已知局限: 历史名称不可得)。名称: 同花顺成分表 → tushare → 交易所现市清单 → 交易所终止上市清单;
+       行业: 同花顺成分表 (只含在市股票; 已退市股票没有同花顺行业); 上市日: tushare → 交易所现市清单 → 交易所终止上市清单;
+       退市日: tushare → 交易所终止上市清单 (沪市为暂停上市日近似)。tushare stock_basic 上限 5 次/天, 其余来源都不占额度"""
     d = pd.read_parquet(OHLC, columns=['ts_code', 'trade_date'])
     g = d.groupby('ts_code').trade_date.agg(['min', 'max']).sort_index()
     del d
-    uni = json.load(open(f'{RP}/universe.json'))
+    uni6, usrc = load_ths_universe()
+    uni = {ts: uni6[ts[:6]] for ts in g.index if ts[:6] in uni6}                     # 成分表以 6 位代码为键 → 换成本库的 ts_code
     sb, src = load_stock_basic()
     sbx = {r.get('ts_code'): r for r in sb.to_dict('records')} if len(sb) else {}
     ex, exsrc = load_exchange_lists(); dl, dlsrc = load_exchange_delist()
@@ -173,10 +191,11 @@ def build_universe2(cal_last):
         if not name and q.get('name'): name = q['name']; cnt['name_dl'] += 1
         ind = u.get('ind', '')
         items.append([ts, name, ind, int(r['min']), int(r['max']), int(ld or 0), int(dd or 0), '' if ind else (s.get('industry') or '')])
-    info = {'tushare': src, 'exchange_lists': exsrc, 'exchange_delist': dlsrc, **cnt,
+    info = {'tushare': src, 'exchange_lists': exsrc, 'exchange_delist': dlsrc, 'ths_universe': usrc, **cnt,
             'n': len(items), 'no_name': sum(1 for it in items if it[1] == ''), 'no_ind': sum(1 for it in items if it[2] == ''),
+            'live_no_ind': sum(1 for it in items if it[2] == '' and it[4] == int(cal_last)),       # 仍在交易却没有同花顺行业的股票数 (目标: 0)
             'no_list_date': sum(1 for it in items if it[5] == 0), 'stopped_no_delist_date': sum(1 for it in items if it[4] < int(cal_last) and it[6] == 0)}
-    _atomic_json(f'{RP}/universe2.json', {'generated_from': 'ohlc_full+同花顺快照+tushare stock_basic+交易所清单(现市/终止上市)', 'info': info,
+    _atomic_json(f'{RP}/universe2.json', {'generated_from': 'ohlc_full+同花顺行业成分表+交易所清单(现市/终止上市)+tushare stock_basic(退市日)', 'info': info,
                                            'cal_last': str(cal_last), 'n': len(items), 'items': items})
     return len(items), info
 
